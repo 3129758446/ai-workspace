@@ -78,6 +78,14 @@ jobs:
 
       - name: Check Python dependencies
         run: pip check
+      
+      - name: Run backend unit tests
+        working-directory: backend
+        env:
+          POSTGRES_PASSWORD: ci-test-only
+          TEST_VECTOR_DB: '0'
+          TEST_API_URL: ''
+        run: python -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Build backend Docker image
         run: docker build -t aiworkspace-backend:ci ./backend
