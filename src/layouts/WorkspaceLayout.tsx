@@ -11,7 +11,7 @@ import styles from "../styles/shared/Workspace.module.css";
 import localStyles from "./WorkspaceLayout.module.css";
 
 const modules = [
-  { path: "/", label: "智能聊天", icon: localStyles.chatIcon },
+  { path: "/", label: "AI智能聊天", icon: localStyles.chatIcon },
   { path: "/documents", label: "文档资料", icon: localStyles.docsIcon },
   { path: "/notes", label: "笔记", icon: localStyles.notesIcon },
   { path: "/artifacts", label: "成果", icon: localStyles.artifactsIcon },
