@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+dist/
+dist-ssr/
+
+# Backend
+backend/
+
+# Git
+.git/
+.github/
+.husky/
+
+# Environment variables
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Test artifacts
+coverage/
+playwright-report/
+test-results/
+
+# Local files
+.vscode/
+.idea/
+.agents/
+.claude/
+docs/
+AI-Workspace/
+agent/
+.tmp/
+
+# Logs and archives
+*.log
+*.zip
+*.tar.gz
+
+# Build cache
+*.tsbuildinfo
