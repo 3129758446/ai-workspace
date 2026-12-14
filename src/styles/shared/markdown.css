@@ -1,0 +1,142 @@
+.markdown-body :first-child {
+  margin-top: 0;
+}
+
+.markdown-body :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3 {
+  margin: 14px 0 10px;
+  line-height: 1.35;
+  font-weight: 650;
+}
+
+.markdown-body h1 {
+  font-size: 1.375rem;
+}
+
+.markdown-body h2 {
+  font-size: 1.1875rem;
+}
+
+.markdown-body h3 {
+  font-size: 1.0625rem;
+}
+
+.markdown-body a {
+  color: var(--brand-start);
+  text-underline-offset: .15em;
+}
+
+.markdown-body p,
+.markdown-body li,
+.markdown-body blockquote {
+  margin: 8px 0;
+}
+
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+}
+
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid var(--line);
+  padding: 8px;
+  font-size: var(--font-ui);
+}
+
+.markdown-body th {
+  background: var(--surface-soft);
+  font-weight: 600;
+}
+
+.markdown-body blockquote {
+  border-left: 3px solid var(--brand-start);
+  padding-left: 10px;
+  color: var(--text-soft);
+}
+
+.markdown-body .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+
+.markdown-body .katex {
+  font-size: 1em;
+}
+
+.code-block-wrapper {
+  position: relative;
+  margin: 12px 0;
+}
+
+.markdown-body pre {
+  background: #141d3a;
+  border-radius: 10px;
+  overflow: auto;
+  margin: 0;
+  border: 1px solid rgba(140, 162, 223, 0.22);
+}
+
+[data-theme="light"] .markdown-body pre {
+  background: #eff3ff;
+}
+
+.markdown-body pre code {
+  display: block;
+  padding: 16px 72px 16px 16px;
+  font-size: var(--font-ui);
+  line-height: 1.6;
+}
+
+.copy-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-size: 14px;
+  padding: 4px 8px;
+  cursor: pointer;
+  z-index: 1;
+}
+
+@media (max-width: 768px) {
+
+  .markdown-body h1 {
+    font-size: 1.25rem;
+  }
+
+  .markdown-body h2 {
+    font-size: 1.125rem;
+  }
+
+  .markdown-body h3 {
+    font-size: 1rem;
+  }
+
+  .markdown-body pre,
+.markdown-body table {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .markdown-body pre code {
+    padding: 14px 58px 14px 12px;
+    font-size: 13px;
+  }
+
+  .copy-btn {
+    top: 6px;
+    right: 6px;
+    font-size: 12px;
+  }
+}

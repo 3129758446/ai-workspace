@@ -1,0 +1,46 @@
+.table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: var(--font-ui);
+}
+
+.table td,
+.table th {
+  padding: 12px 18px;
+  text-align: left;
+}
+
+.table td:nth-last-child(-n+2),
+.table th:nth-last-child(-n+2) {
+  width: clamp(65px, 10vw, 120px);
+  white-space: nowrap;
+}
+
+.table th {
+  background: var(--bg);
+  color: var(--text-soft);
+  font-weight: 600;
+}
+
+.table tbody tr + tr {
+  border-top: 1px solid var(--line);
+}
+
+.fileName {
+  overflow-wrap: anywhere;
+}
+
+.pdfStatus {
+  display: block;
+  margin-top: 4px;
+  font-weight: normal;
+}
+
+@media (max-width: 470px) {
+
+  .table td,
+.table th {
+    padding-inline: 10px;
+  }
+}

@@ -1,0 +1,183 @@
+.field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fieldLabel {
+  color: var(--text);
+  font-size: var(--font-small);
+  font-weight: 600;
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-soft);
+  text-align: left;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.trigger[data-filled="true"] {
+  color: var(--text);
+}
+
+.trigger:hover {
+  border-color: var(--brand-start);
+  background: var(--surface-soft);
+}
+
+.icon {
+  position: relative;
+  flex: 0 0 15px;
+  height: 15px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  color: var(--brand-start);
+}
+
+.icon::before {
+  content: "";
+  position: absolute;
+  inset: 4px 0 auto;
+  border-top: 1px solid currentColor;
+}
+
+.dialog {
+  width: min(360px, calc(100% - 28px));
+  max-height: calc(100dvh - 28px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.dialog::backdrop {
+  background: rgb(10 22 39 / 35%);
+}
+
+.header,
+.month,
+.timeRow,
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+}
+
+.header,
+.timeRow {
+  border-bottom: 1px solid var(--line);
+}
+
+.header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.month strong {
+  font-size: var(--font-ui);
+  font-weight: 650;
+}
+
+.calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  padding: 0 16px 10px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.weekday {
+  padding-block: 4px;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+.day,
+.iconButton,
+.plainButton,
+.confirm {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.day {
+  min-height: 32px;
+  padding: 0;
+}
+
+.iconButton {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--text-soft);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.day:hover,
+.iconButton:hover,
+.plainButton:hover {
+  background: var(--accent-soft);
+}
+
+.day[aria-current="date"] {
+  border-color: var(--line-strong);
+  color: var(--brand-start);
+  font-weight: 650;
+}
+
+.day[aria-pressed="true"],
+.confirm {
+  background: var(--button-bg);
+  color: var(--button-text);
+}
+
+.time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dialog .time select {
+  width: 64px;
+  min-width: 64px;
+  font-variant-numeric: tabular-nums;
+}
+
+.plainButton,
+.confirm {
+  min-height: 34px;
+  padding: 5px 12px;
+  color: var(--brand-start);
+}
+
+.confirm {
+  min-width: 74px;
+  color: var(--button-text);
+}
+
+.dialog button:disabled {
+  opacity: .55;
+  cursor: default;
+}

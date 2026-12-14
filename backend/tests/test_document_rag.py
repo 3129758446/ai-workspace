@@ -1,0 +1,275 @@
+import asyncio
+import json
+import os
+import sys
+import unittest
+from uuid import uuid4
+
+import httpx
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from app.ai_core.chat import ChatFailure
+from app.ai_core.embeddings import DIMENSIONS, DashScopeEmbeddings
+from app.ai_core.rag import DocumentRag, Passage, SourceDocument, index_version
+from app.config.database import make_async_engine
+from app.config.settings import Settings
+from app.crud.document_chunks import PgDocumentRepository
+from app.crud.workspace_documents import merge_documents
+from app.models.user import User
+from app.models.workspace import Workspace
+from app.models.workspace_document import WorkspaceDocument
+from app.models.workspace_document_chunk import WorkspaceDocumentChunk
+from app.schemas.document import DocumentUpload
+
+
+class MemoryRepository:
+    def __init__(self, documents, passages=()):
+        # 初始化内存资料、模拟索引和调用记录。
+        self.documents = documents
+        self.passages = list(passages)
+        self.indexes = {}
+        self.scope = None
+
+    async def load(self, conversation_id, document_ids):
+        # 记录文档查询范围并返回模拟文档。
+        self.scope = (conversation_id, document_ids)
+        return self.documents
+
+    async def available(self):
+        # 模拟可用的向量仓库。
+        return True
+
+    async def indexed(self, conversation_id, document_id, version):
+        # 判断模拟仓库是否已有指定版本的索引。
+        return self.indexes.get((conversation_id, document_id)) == version
+
+    async def store(self, conversation_id, document, version, chunks, vectors):
+        # 在内存仓库记录文档已索引的版本。
+        self.indexes[(conversation_id, document.id)] = version
+        return True
+
+    async def search(self, conversation_id, versions, query, limit):
+        # 返回符合测试条件的模拟召回结果。
+        self.scope = (conversation_id, tuple(versions))
+        return [passage for passage in self.passages if passage.document_id in versions][:limit]
+
+
+class Embeddings:
+    model = "fake-embedding"
+    configured = True
+
+    def __init__(self):
+        # 初始化模拟向量服务及其调用记录。
+        self.calls = []
+
+    async def embed(self, inputs, kind):
+        # 记录向量请求，并返回测试使用的固定向量。
+        self.calls.append(kind)
+        return [[1.0, 0.0] for text in inputs]
+
+
+class DocumentRagTests(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_document_question_reports_missing_evidence_in_an_empty_space(self):
+        # 验证空空间里的明确资料问答会报告缺少证据。
+        messages = [{"role": "user", "content": "根据文档说明审批规则。"}]
+        result = await DocumentRag(MemoryRepository([]), Embeddings()).prepare("space", None, messages)
+        self.assertIn("没有检索到可作为依据的片段", result.messages[-1]["content"])
+        self.assertFalse(result.sources)
+
+    async def test_document_overview_reports_missing_evidence_in_an_empty_space(self):
+        # 验证空空间里的资料概览会报告缺少证据。
+        messages = [{"role": "user", "content": "请总结资料"}]
+        result = await DocumentRag(MemoryRepository([]), Embeddings()).prepare("space", None, messages)
+        self.assertIn("没有检索到可作为依据的片段", result.messages[-1]["content"])
+        self.assertFalse(result.sources)
+
+    async def test_followup_summary_uses_prior_chat_without_requiring_documents(self):
+        # 验证追问总结可使用已有对话，不依赖资料库。
+        messages = [{"role": "user", "content": "帮我制定计划"},
+                    {"role": "assistant", "content": "先整理再核对。"},
+                    {"role": "user", "content": "总结一下"}]
+        result = await DocumentRag(MemoryRepository([]), Embeddings()).prepare("space", None, messages)
+        self.assertEqual(result.messages, messages)
+        self.assertFalse(result.sources)
+
+    async def test_comparing_selected_long_documents_looks_for_each_document(self):
+        # 验证比较多份长文档时会补查全局召回遗漏的资料。
+        documents = [SourceDocument(identifier, f"{identifier}.md", "正文。" * 1800) for identifier in ("a", "b")]
+        passages = [Passage("a", index, "A 的审批规则。", .1) for index in range(6)]
+        passages.append(Passage("b", 7, "B 的验收规则。", .25))
+        messages = [{"role": "user", "content": "比较两个制度"}]
+        result = await DocumentRag(MemoryRepository(documents, passages), Embeddings()).prepare(
+            "space", ("a", "b"), messages,
+        )
+        self.assertEqual({source.document_id for source in result.sources}, {"a", "b"})
+
+    async def test_general_summary_does_not_automatically_load_unrelated_documents(self):
+        # 验证常规对话总结不会自动读取无关资料。
+        store = MemoryRepository([SourceDocument("a", "采购.md", "采购单必须审批。")])
+        messages = [{"role": "user", "content": "总结一下如何学习 FastAPI。"}]
+        result = await DocumentRag(store, Embeddings()).prepare("space", None, messages)
+        self.assertEqual(result.messages, messages)
+        self.assertFalse(result.sources)
+
+    async def test_explicit_question_includes_later_short_documents(self):
+        # 验证显式资料问答包含列表中靠后的短文档。
+        documents = [
+            SourceDocument(str(i), f"{i}.md", f"第{i}份材料的验收规则。\n" + "项目要求。" * 870)
+            for i in range(4)
+        ]
+        messages = [{"role": "user", "content": "文件里如何安排验收？"}]
+        result = await DocumentRag(MemoryRepository(documents), Embeddings()).prepare("chat", None, messages)
+        self.assertEqual([source.document_id for source in result.sources], ["0", "1", "2", "3"])
+        self.assertIn("第3份材料的验收规则", result.messages[-1]["content"])
+
+    async def test_short_document_overview_uses_full_text_without_embedding(self):
+        # 验证短文档概览使用全文，并绕过向量化。
+        store = MemoryRepository([SourceDocument("a", "项目.md", "部署步骤。")])
+        embed = Embeddings()
+        rag = DocumentRag(store, embed)
+        result = await rag.prepare("chat", ("a",), [{"role": "user", "content": "500字分点讲解重点"}])
+        self.assertIn("部署步骤。", result.messages[-1]["content"])
+        self.assertEqual(result.sources[0].document_id, "a")
+        self.assertEqual(embed.calls, [])
+
+    async def test_reuses_long_document_index_and_rebuilds_changed_source(self):
+        # 验证长文档索引可以复用，正文变化后会重建。
+        text = "这是系统上线流程与操作说明。\n\n" * 1300
+        store = MemoryRepository(
+            [SourceDocument("a", "上线.md", text)],
+            [Passage("a", 8, "发布前要确认回滚版本。", .21)],
+        )
+        embed = Embeddings()
+        rag = DocumentRag(store, embed)
+        messages = [{"role": "user", "content": "文件里提到上线失败怎么办？"}]
+        result = await rag.prepare("chat", ("a",), messages)
+        self.assertIn("发布前要确认回滚版本。", result.messages[-1]["content"])
+        self.assertEqual(result.sources[0].chunk, 9)
+        await rag.prepare("chat", ("a",), messages)
+        self.assertEqual(embed.calls.count("document"), 1)
+        self.assertEqual(embed.calls.count("query"), 2)
+        store.documents = [SourceDocument("a", "上线.md", text + "新增回滚规则")]
+        await rag.prepare("chat", ("a",), messages)
+        self.assertEqual(embed.calls.count("document"), 2)
+        self.assertEqual(store.scope, ("chat", ("a",)))
+
+    async def test_unrelated_question_does_not_include_distant_passages(self):
+        # 验证无关提问不会注入距离过远的资料片段。
+        store = MemoryRepository(
+            [SourceDocument("a", "上线.md", "回滚流程")],
+            [Passage("a", 0, "回滚流程", .92)],
+        )
+        messages = [{"role": "user", "content": "如何整理年度采购？"}]
+        result = await DocumentRag(store, Embeddings()).prepare("chat", None, messages)
+        self.assertEqual(result.messages, messages)
+        self.assertEqual(result.sources, [])
+
+    async def test_vector_degradation_distinguishes_document_questions_from_normal_chat(self):
+        # 验证向量服务不可用时，资料问答和普通聊天采用各自的降级策略。
+        store = MemoryRepository([SourceDocument("a", "上线.md", "上线说明。" * 2_000)])
+        embedder = Embeddings()
+        embedder.configured = False
+        rag = DocumentRag(store, embedder)
+        ordinary = [{"role": "user", "content": "如何整理年度采购？"}]
+        result = await rag.prepare("space", None, ordinary)
+        self.assertEqual(result.messages, ordinary)
+        self.assertFalse(result.sources)
+        selected = [{"role": "user", "content": "故障时如何回滚？"}]
+        with self.assertRaises(ChatFailure) as error:
+            await rag.prepare("space", ("a",), selected)
+        self.assertEqual(error.exception.code, "EMBEDDINGS_NOT_CONFIGURED")
+
+    async def test_source_list_only_contains_passages_that_fit_the_evidence_budget(self):
+        # 验证只为符合证据预算的片段生成来源引用。
+        store = MemoryRepository([
+            SourceDocument("fits", "审批.md", "采购需审批。"),
+            SourceDocument("omitted", "用超长标题表示截断" * 20, "考勤需签字。"),
+        ])
+        messages = [{"role": "user", "content": "请总结资料"}]
+        result = await DocumentRag(store, Embeddings()).prepare("space", None, messages, max_evidence_bytes=150)
+        self.assertEqual([source.document_id for source in result.sources], ["fits"])
+        self.assertIn("[1] 审批.md", result.messages[-1]["content"])
+        self.assertNotIn("考勤需签字", result.messages[-1]["content"])
+
+    async def test_cloud_embedding_batch_order_and_query_type(self):
+        # 验证向量服务的批次顺序和查询类型传参。
+        seen = []
+
+        def handle(request):
+            # 模拟向量供应商改变返回项顺序时的响应。
+            body = json.loads(request.content)
+            self.assertEqual(request.headers["authorization"], "Bearer test-only")
+            self.assertEqual(body["parameters"]["dimension"], DIMENSIONS)
+            self.assertEqual(body["model"], "text-embedding-v4")
+            texts = body["input"]["texts"]
+            seen.append((body["parameters"]["text_type"], len(texts)))
+            data = [{"text_index": index, "embedding": [float(value)] * DIMENSIONS}
+                    for index, value in reversed(list(enumerate(texts)))]
+            return httpx.Response(200, json={"output": {"embeddings": data}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            embedder = DashScopeEmbeddings(client, "test-only", "text-embedding-v4", "https://provider.test/embeddings")
+            vectors = await embedder.embed([str(index) for index in range(1, 13)], "document")
+            self.assertEqual([vector[0] for vector in vectors], list(range(1, 13)))
+            await embedder.embed(["2"], "query")
+        self.assertEqual(seen, [("document", 10), ("document", 2), ("query", 1)])
+
+
+@unittest.skipUnless(os.getenv("TEST_VECTOR_DB") == "1", "requires an isolated pgvector database")
+class PgVectorRepositoryTests(unittest.TestCase):
+    def test_cosine_ranking_scope_and_document_cascade(self):
+        # 在隔离数据库验证余弦距离排序、空间隔离和资料级联删除。
+        async def exercise():
+            # 准备真实向量表数据并执行检索与删除断言。
+            settings = Settings()
+            engine = make_async_engine(settings)
+            sessions = async_sessionmaker(engine)
+            repository = PgDocumentRepository(sessions, "fake-v4")
+            first, second, owner = (str(uuid4()) for _ in range(3))
+            same_id = "same-doc-id"
+            close = [1.] + [0.] * (DIMENSIONS - 1)
+            far = [0., 1.] + [0.] * (DIMENSIONS - 2)
+            try:
+                self.assertTrue(await repository.available())
+                async with sessions.begin() as db:
+                    db.add(User(id=owner, username=f"vector-{owner}", password_hash="unused"))
+                    await db.flush()
+                    db.add_all([Workspace(id=space, owner_id=owner, name="向量测试") for space in (first, second)])
+                for conversation, body in ((first, "第一会话"), (second, "第二会话")):
+                    async with sessions.begin() as db:
+                        await merge_documents(db, conversation, [DocumentUpload(
+                            id=same_id, name="测试.md", text=body, size=10,
+                            type="text/markdown", extension="md", createdAt=1,
+                        )])
+                    doc, = await repository.load(conversation, None)
+                    version = index_version(repository.embedding_model, doc.text)
+                    self.assertTrue(await repository.store(
+                        conversation, doc, version, [f"{body}，较远", f"{body}，相关"], [far, close],
+                    ))
+                    self.assertTrue(await repository.indexed(conversation, same_id, version))
+                doc, = await repository.load(first, (same_id,))
+                version = index_version(repository.embedding_model, doc.text)
+                hits = await repository.search(first, {same_id: version}, close, 3)
+                self.assertEqual([hit.position for hit in hits], [1, 0])
+                self.assertEqual(hits[0].text, "第一会话，相关")
+                self.assertFalse(await repository.search(second, {same_id: version}, close, 3))
+                async with sessions.begin() as db:
+                    await db.execute(update(WorkspaceDocument).where(
+                        WorkspaceDocument.workspace_id == first, WorkspaceDocument.id == same_id,
+                    ).values(content={"text": "新正文"}))
+                self.assertFalse(await repository.store(first, doc, version, ["旧正文"], [close]))
+                self.assertFalse(await repository.search(first, {same_id: version}, close, 3))
+                async with sessions.begin() as db:
+                    await db.execute(delete(WorkspaceDocument).where(WorkspaceDocument.workspace_id == first))
+                    count = await db.scalar(select(func.count()).select_from(WorkspaceDocumentChunk).where(
+                        WorkspaceDocumentChunk.workspace_id == first,
+                    ))
+                    self.assertEqual(count, 0)
+            finally:
+                async with sessions.begin() as db:
+                    await db.execute(delete(User).where(User.id == owner))
+                await engine.dispose()
+
+        loop = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+        asyncio.run(exercise(), loop_factory=loop)

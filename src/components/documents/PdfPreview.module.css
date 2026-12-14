@@ -1,0 +1,19 @@
+.pdfReader {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+}
+
+.pdfControls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pdfReader canvas:not([hidden]) {
+  display: block;
+  width: min(100%, 820px);
+  height: auto;
+  background: white;
+}

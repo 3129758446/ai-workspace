@@ -1,0 +1,313 @@
+.brandMark {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 3px;
+  padding: 8px;
+  background: var(--button-bg);
+  border-radius: 8px;
+}
+
+.brandMark i {
+  background: #fff;
+  border-radius: 1px;
+}
+
+.brandMark i:nth-child(2) {
+  background: #9cc9ff;
+}
+
+.page {
+  width: min(100%, 1100px);
+  margin: 0 auto;
+  padding: clamp(22px, 4vw, 52px);
+}
+
+.pageHeading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.pageHeading h1 {
+  margin: 0;
+  font-size: clamp(1.375rem, 2.4vw, 1.75rem);
+  line-height: 1.35;
+  font-weight: 650;
+}
+
+.pageHeading p {
+  margin: 7px 0 0;
+  color: var(--text-soft);
+  font-size: var(--font-ui);
+  line-height: 1.6;
+}
+
+.panel {
+  overflow: hidden;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.panelToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.panelToolbar label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-soft);
+  font-size: var(--font-ui);
+}
+
+.panelToolbar select,
+.panel input:not([type=checkbox]) {
+  max-width: min(100%, 250px);
+  min-height: 36px;
+  padding: 6px 10px;
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  font: inherit;
+  font-size: var(--font-ui);
+}
+
+.primaryButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 37px;
+  padding: 7px 13px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--button-bg);
+  color: var(--button-text);
+  cursor: pointer;
+  text-decoration: none;
+  font: inherit;
+  font-size: var(--font-ui);
+  font-weight: 600;
+}
+
+.primaryButton:hover:not(:disabled) {
+  filter: brightness(.91);
+}
+
+.primaryButton:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.textButton {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--brand-start);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--font-small);
+}
+
+.textButton:hover {
+  background: var(--accent-soft);
+}
+
+.workspaceFileButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.workspaceFileButton:hover {
+  background: var(--accent-soft);
+}
+
+.workspaceFileButton {
+  min-height: var(--composer-control-size, 34px);
+}
+
+.accountPage {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  min-height: 100svh;
+  padding: 18px;
+}
+
+.accountCard,
+.workspaceDialog {
+  display: grid;
+  gap: 14px;
+  width: min(100%, 480px);
+  padding: clamp(16px, 4vw, 28px);
+}
+
+.accountBrand,
+.workspaceSettingsHeader,
+.workspaceActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.accountCard h1,
+.workspaceSettingsHeader h1,
+.workspaceSettingsHeader h2,
+.workspaceForm h2 {
+  margin: 0;
+  font-size: var(--font-reading);
+}
+
+.workspaceSettingsHeader > :first-child {
+  margin-right: auto;
+}
+
+.workspaceSettingsHeader p {
+  margin: 4px 0 0;
+  color: var(--text-soft);
+}
+
+.accountCard label,
+.workspaceForm,
+.workspaceForm label {
+  display: grid;
+  gap: 8px;
+}
+
+.workspaceForm label input,
+.workspaceForm label textarea,
+.accountCard input:not([type=checkbox]) {
+  width: 100%;
+  max-width: none;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.workspaceDialog {
+  width: min(calc(100% - 24px), 480px);
+  max-height: min(90dvh, 740px);
+  margin: auto;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.workspaceDialog:not([open]) {
+  display: none;
+}
+
+.workspaceDialog::backdrop {
+  background: rgb(0 0 0 / .42);
+}
+
+.workspaceList {
+  display: grid;
+  gap: 4px;
+  max-height: 190px;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workspaceList li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.workspaceList li > :first-child {
+  margin-right: auto;
+}
+
+.workspaceList li span {
+  color: var(--text-soft);
+  font-size: var(--font-small);
+}
+
+.empty {
+  padding: 40px 20px;
+  margin: 0;
+  text-align: center;
+  color: var(--text-soft);
+  font-size: var(--font-ui);
+  line-height: 1.6;
+}
+
+.preview {
+  margin-top: 16px;
+}
+
+.preview h2 {
+  margin: 0;
+  font-size: var(--font-reading);
+  overflow-wrap: anywhere;
+}
+
+.preview pre {
+  max-height: 38vh;
+  margin: 0;
+  padding: 16px 18px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--font-small);
+  line-height: 1.65;
+}
+
+@media (max-width: 470px) {
+  .brandMark {
+    width: 28px;
+    height: 28px;
+    padding: 7px;
+  }
+
+  .page {
+    padding: 22px 14px;
+  }
+
+  .panelToolbar {
+    padding-inline: 12px;
+  }
+}

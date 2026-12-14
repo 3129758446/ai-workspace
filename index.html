@@ -1,0 +1,27 @@
+<!-- `index.html`前端宿主页面，预加载两套代码高亮主题 CSS，并通过 id 让运行时动态切换明暗主题。 -->
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="个人智能知识与生产力工作空间" />
+    <title>ai-workspace · 个人智能知识与生产力工作空间</title>
+    <!-- 添加图标 -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" /> 
+    <link
+      rel="stylesheet"
+      href="/vendor/hljs-github-dark.min.css"
+      id="hljs-theme-dark"
+    />
+    <link
+      rel="stylesheet"
+      href="/vendor/hljs-github.min.css"
+      id="hljs-theme-light"
+      disabled
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

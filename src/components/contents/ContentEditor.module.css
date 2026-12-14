@@ -1,0 +1,60 @@
+.origin,
+.sources {
+  color: var(--text-soft);
+  font-size: var(--font-small);
+}
+
+.article,
+.editor {
+  padding: clamp(16px, 4vw, 30px);
+  overflow-wrap: anywhere;
+}
+
+.article h2,
+.sources h3 {
+  margin-top: 0;
+}
+
+.article :global(.markdown-body) {
+  overflow-x: auto;
+}
+
+.editor,
+.editor label {
+  display: grid;
+  gap: 12px;
+}
+
+.editor label {
+  gap: 6px;
+  color: var(--text-soft);
+  font-size: var(--font-ui);
+}
+
+.editor textarea {
+  width: 100%;
+  padding: 10px;
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  font: inherit;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.raw {
+  white-space: pre-wrap;
+}
+
+.sources {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.sources ol {
+  margin-bottom: 0;
+  padding-inline-start: 22px;
+  line-height: 1.8;
+}

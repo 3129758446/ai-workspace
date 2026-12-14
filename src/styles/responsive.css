@@ -1,0 +1,113 @@
+/*
+ * 文件功能：响应式适配样式，针对平板与手机布局做分段优化。
+ * 设计思路：
+ * 1. 在 768px 及以下切换到移动端聊天布局。
+ * 2. 优先保证输入区可用性和消息阅读宽度，其次优化欢迎区卡片布局。
+ * 3. 仅覆盖必要属性，保持与基础样式的层叠关系清晰。组件专属的移动端覆盖随对应组件管理。
+ */
+
+@media (max-width: 768px) {
+  .mobile-chat-bar {
+    position: fixed;
+    top: calc(var(--workspace-header-height) + var(--workspace-nav-height));
+    left: 0;
+    right: 0;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px;
+    height: 50px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .mobile-chat-bar-btn {
+    min-width: 46px;
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface-soft);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    padding: 0 10px;
+    cursor: pointer;
+  }
+
+  .mobile-chat-title {
+    min-width: 0;
+    overflow: hidden;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 650;
+  }
+
+  .mobile-theme-btn {
+    width: 40px;
+    min-width: 40px;
+    padding: 0;
+  }
+
+  .mobile-theme-btn svg {
+    width: 18px;
+    height: 18px;
+    display: block;
+    fill: currentColor;
+  }
+
+  .sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    display: block;
+    border: 0;
+    padding: 0;
+    background: rgba(3, 8, 20, 0.46);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease;
+  }
+
+  .sidebar-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .sidebar-drawer {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 40;
+    width: min(86vw, 340px);
+    max-width: 100%;
+    transform: translateX(-104%);
+    transition: transform 0.22s ease;
+  }
+
+  .sidebar-drawer.open {
+    transform: translateX(0);
+  }
+
+  .chat-shell {
+    display: block;
+    padding-top: 50px;
+  }
+
+  .app {
+    min-height: calc(100svh - var(--workspace-header-height) - var(--workspace-nav-height) - 50px);
+    padding: 16px 13px calc(138px + env(safe-area-inset-bottom));
+  }
+
+  .chat-workspace-title {
+    display: none;
+  }
+}

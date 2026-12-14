@@ -1,0 +1,68 @@
+.app {
+  min-width: 0;
+  min-height: calc(100svh - var(--workspace-header-height) - var(--workspace-nav-height));
+  padding: 34px clamp(20px, 3vw, 48px) 134px;
+  background: var(--surface);
+}
+
+.chat-shell {
+  display: grid;
+  grid-template-columns: var(--chat-sidebar-width) minmax(0, 1fr);
+  min-width: 0;
+}
+
+.chat-shell-with-rail {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.chat-workspace-title,
+.chat-status,
+.chat-panel,
+.welcome {
+  width: min(100%, 960px);
+  margin-inline: auto;
+}
+
+.chat-status {
+  color: var(--text-soft);
+}
+
+.chat-status button {
+  color: var(--brand-start);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.chat-workspace-title {
+  margin-bottom: 20px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--line);
+}
+
+.chat-workspace-title p,
+.welcome-workspace {
+  margin: 0 0 7px;
+  color: var(--text-soft);
+  font-size: var(--font-small);
+  overflow-wrap: anywhere;
+}
+
+.chat-workspace-title h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.35;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.mobile-chat-bar,
+.sidebar-backdrop {
+  display: none;
+}
+
+.sidebar-drawer {
+  min-width: 0;
+}

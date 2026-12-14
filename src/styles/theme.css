@@ -1,0 +1,50 @@
+:root {
+  --font-small: 0.8125rem;
+  --font-ui: 0.875rem;
+  --font-reading: 0.9375rem;
+}
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f2f5fa;
+  --surface: #ffffff;
+  --surface-soft: #f4f6fa;
+  --text: #17263d;
+  --text-soft: #50627b;
+  --line: #d6dfec;
+  --line-strong: #c6d1de;
+  --brand-start: #2455c7;
+  --accent-soft: #e7eefc;
+  --success-soft: #e1f3ec;
+  --button-bg: #2455c7;
+  --button-text: #fff;
+  --input-bg: #fff;
+  --bubble-user: #e7eefc;
+  --bubble-ai: #fff;
+  --danger-text: #a52e45;
+  --danger-soft: #fceef1;
+  --danger-button: #ad3047;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111c2b;
+  --surface: #172537;
+  --surface-soft: #1b2c42;
+  --text: #e9f0fb;
+  --text-soft: #b0bfd1;
+  --line: #293b53;
+  --line-strong: #415775;
+  --brand-start: #91bdfa;
+  --accent-soft: #213a57;
+  --success-soft: #203a36;
+  --button-bg: #2d67a7;
+  --button-text: #fff;
+  --input-bg: #172537;
+  --bubble-user: #223c5b;
+  --bubble-ai: #172537;
+  --danger-text: #ffabb9;
+  --danger-soft: #3c2937;
+  --danger-button: #ac344c;
+}

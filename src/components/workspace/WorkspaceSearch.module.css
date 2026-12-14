@@ -1,0 +1,132 @@
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: min(100%, 456px);
+  height: 37px;
+  min-width: 0;
+  padding: 0 10px 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text-soft);
+}
+
+.search:focus-within {
+  border-color: var(--brand-start);
+  background: var(--surface);
+}
+
+.search input {
+  min-width: 0;
+  flex: 1;
+  color: var(--text);
+  outline: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-ui);
+  padding: 0;
+}
+
+.searchIcon {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+
+.searchIcon::after {
+  content: "";
+  position: absolute;
+  right: -4px;
+  bottom: -2px;
+  width: 5px;
+  height: 1.5px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+.shortcut {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.searchResults {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  padding: 4px;
+  max-height: 310px;
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.searchResults a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 5px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: var(--font-ui);
+}
+
+.searchResults a:hover,
+.searchResults a:focus-visible {
+  background: var(--accent-soft);
+}
+
+.searchResults a span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.searchResults small {
+  color: var(--text-soft);
+  flex: 0 0 auto;
+  font-size: var(--font-small);
+}
+
+.searchResults p {
+  margin: 6px;
+  padding: 5px;
+  font-size: var(--font-small);
+}
+
+@media (max-width: 850px) {
+  .search {
+    margin-left: auto;
+    width: min(100%, 360px);
+  }
+}
+
+@media (max-width: 768px) {
+  .searchResults {
+    position: fixed;
+    top: calc(var(--workspace-header-height) - 5px);
+    right: 14px;
+    left: 14px;
+    width: auto;
+  }
+}
+
+@media (max-width: 470px) {
+  .shortcut {
+    display: none;
+  }
+}

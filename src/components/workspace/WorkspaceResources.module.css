@@ -1,0 +1,123 @@
+.resourceSection + .resourceSection {
+  margin-top: 30px;
+  padding-top: 21px;
+  border-top: 1px solid var(--line);
+}
+
+.resourceHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.resourceHeading h2 {
+  margin: 0;
+  font-size: .95rem;
+  font-weight: 700;
+}
+
+.resourceHeading a,
+.resourceEmpty a {
+  flex: 0 0 auto;
+  font-size: var(--font-small);
+  color: var(--brand-start);
+  text-decoration: none;
+}
+
+.resourceHeading a:hover,
+.resourceEmpty a:hover {
+  text-decoration: underline;
+}
+
+.resourceFiles,
+.resourceArtifacts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.resourceFiles li,
+.resourceArtifacts li {
+  min-width: 0;
+}
+
+.resourceFiles a,
+.resourceArtifacts a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--text);
+  border-radius: 9px;
+  text-decoration: none;
+}
+
+.resourceFiles a {
+  min-height: 54px;
+  padding: 8px;
+  border: 1px solid var(--line);
+}
+
+.resourceFiles a:hover,
+.resourceArtifacts a:hover {
+  background: var(--accent-soft);
+}
+
+.fileBadge {
+  display: grid;
+  place-items: center;
+  flex: 0 0 35px;
+  height: 31px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--brand-start);
+  font: 650 10px/1 ui-monospace, Consolas, monospace;
+}
+
+.resourceFileText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.resourceFileText strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-small);
+  font-weight: 650;
+}
+
+.resourceFileText small,
+.resourceEmpty {
+  color: var(--text-soft);
+  font-size: var(--font-small);
+}
+
+.resourceEmpty {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  line-height: 1.65;
+}
+
+.resourceArtifacts a {
+  padding: 7px 8px;
+  font-size: var(--font-small);
+  overflow-wrap: anywhere;
+}
+
+.artifactMark {
+  width: 10px;
+  height: 13px;
+  flex: 0 0 auto;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  color: var(--brand-start);
+}
