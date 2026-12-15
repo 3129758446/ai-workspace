@@ -11,7 +11,6 @@
 
 桌面工作台采用空间导航、对话和资料概览三栏布局，窄屏可通过顶部「概览」打开当前空间的资料和成果。下面是产品界面原型。
 
-![工作空间界面原型](AI-Workspace/images/04-interface-prototype.png)
 
 ## 本地启动
 
@@ -56,13 +55,6 @@ PDF 原件默认保存在 `backend/data/pdf`，可通过 `PDF_STORAGE_DIR` 配�
 
 前端使用 React、TypeScript、Zustand、React Router、Vite 和 PDF.js。后端使用 FastAPI、SQLAlchemy 异步会话、Alembic、PostgreSQL、pgvector、HTTPX 和 pypdf。
 
-| 文档 | 内容 |
-| --- | --- |
-| [前端技术文档](docs/frontend.md) | 路由、状态、流式交互、文档与成果 |
-| [后端技术文档](docs/backend.md) | 服务分层、多空间、数据模型、RAG 与 PDF 生命周期 |
-| [API 文档](docs/api.md) | 请求路径、鉴权、字段、状态码和使用示例 |
-| [后端运行说明](backend/README.md) | 环境变量、历史导入、数据库迁移和联调 |
-| [产品实施方案](AI-Workspace/AI-Workspace-具体实施方案.md) | 功能演进和阶段验收 |
 
 ## 验证命令
 
