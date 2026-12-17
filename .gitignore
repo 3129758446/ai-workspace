@@ -36,9 +36,10 @@ Thumbs.db
 server/data copy
 
 # Local notes and plans
-docs/
+docs/*
 AI-Workspace/
 
+!docs/api.md
 # 测试产物
 coverage/
 playwright-report/
