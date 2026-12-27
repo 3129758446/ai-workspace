@@ -3,13 +3,14 @@ import App from "../pages/chat/ChatPage";
 import { DocumentsPage } from "../pages/documents/DocumentsPage";
 import { TasksPage } from "../pages/tasks/TasksPage";
 import { WorkspaceContentPage } from "../pages/contents/WorkspaceContentPage";
-import { WorkspaceSession } from "../layouts/WorkspaceSession";
+import { WorkspaceLogin, WorkspaceSession } from "../layouts/WorkspaceSession";
 
 export const router = createBrowserRouter([
   {
     path: "/",
     element: <WorkspaceSession />,
     children: [
+      { path: "login", element: <WorkspaceLogin /> },
       { index: true, element: <App mode="home" /> },
       { path: "chat/:conversationId", element: <App mode="chat" /> },
       { path: "chat", element: <Navigate to="/" replace /> },

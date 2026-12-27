@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, Outlet, useLocation, useMatch, useNavigate, useOutletContext, type Path } from "react-router-dom";
 import { activateWorkspace, getWorkspaceScope, SESSION_EXPIRED } from "../api/workspaceFetch";
 import {
   createWorkspace, endSession, getSession, listWorkspaces, updateWorkspace,
@@ -133,14 +133,17 @@ function AccountWorkspaces({ user, onLogout }: { user: User; onLogout: () => voi
 }
 
 export function WorkspaceSession() {
-  const [user, setUser] = useState<User | null>();
+  const [session, setSession] = useState<User | null | "signed-out">();
+  const user = session === "signed-out" ? null : session;
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const location = useLocation();
+  const loginRoute = useMatch("/login");
 
   useEffect(() => {
     const controller = new AbortController();
     void getSession(controller.signal).then((account) => {
-      if (!controller.signal.aborted) setUser(account);
+      if (!controller.signal.aborted) setSession(account);
     }).catch((error: Error) => {
       if (!controller.signal.aborted) setLoadError(error.message);
     });
@@ -157,7 +160,7 @@ export function WorkspaceSession() {
       void getSession(controller.signal).then((account) => {
         if (controller.signal.aborted || account?.id === user.id) return;
         changeWorkspace();
-        setUser(account);
+        setSession(account);
       }).catch(() => {}).finally(() => { verification = undefined; });
     };
     window.addEventListener(SESSION_EXPIRED, verifySession);
@@ -167,11 +170,21 @@ export function WorkspaceSession() {
     };
   }, [user]);
 
-  if (user) return <AccountWorkspaces key={user.id} user={user} onLogout={() => {
-    changeWorkspace();
-    setUser(null);
-  }} />;
-  if (user === null) return <LoginForm onLogin={setUser} />;
+  if (user) {
+    if (loginRoute) {
+      const state = location.state as { returnTo?: Path } | null;
+      return <Navigate to={state?.returnTo ?? "/"} replace />;
+    }
+    return <AccountWorkspaces key={user.id} user={user} onLogout={() => {
+      changeWorkspace();
+      setSession("signed-out");
+    }} />;
+  }
+  if (user === null) {
+    if (loginRoute) return <Outlet context={setSession} />;
+    const { pathname, search, hash } = location;
+    return <Navigate to="/login" replace state={session === "signed-out" ? null : { returnTo: { pathname, search, hash } }} />;
+  }
   return (
     <main className={styles.accountPage}>
       <div className={styles.accountCard}>
@@ -183,4 +196,9 @@ export function WorkspaceSession() {
       </div>
     </main>
   );
+}
+
+export function WorkspaceLogin() {
+  const onLogin = useOutletContext<(user: User) => void>();
+  return <LoginForm onLogin={onLogin} />;
 }

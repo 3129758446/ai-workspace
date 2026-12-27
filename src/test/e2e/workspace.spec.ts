@@ -154,8 +154,64 @@ test("logs in, references a library file, switches workspaces, and logs out", as
   await page.getByRole("button", { name: "完成" }).click();
 
   await page.getByRole("button", { name: "管理工作空间，当前 项目资料" }).click();
-  await page.getByRole("button", { name: "退出登录" }).click();
+  const logout = page.getByRole("button", { name: "退出登录" });
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("确定退出登录");
+    await dialog.dismiss();
+  });
+  await logout.click();
+  expect(login).toBe(true);
+  await expect(logout).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await logout.click();
+  await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "登录工作台" })).toBeVisible();
+});
+
+test("redirects to the login URL and replaces the active chat when signing out", async ({ page }) => {
+  let signedIn = false;
+  const conversation = { id: "route-test", title: "会话路由验证", createdAt: 1, updatedAt: 1 };
+  const chatPath = `/chat/${conversation.id}?view=latest#response`;
+  await page.route("**/local-api/auth/me", (route) => signedIn ?
+    route.fulfill({ json: { user } }) : route.fulfill({ status: 401 }));
+  await page.route("**/local-api/auth/login", (route) => {
+    signedIn = true;
+    return route.fulfill({ json: { user } });
+  });
+  await page.route("**/local-api/auth/logout", (route) => {
+    signedIn = false;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route("**/local-api/workspaces", (route) => route.fulfill({ json: { items: [first] } }));
+  await page.route("**/local-api/conversation-list", (route) => route.fulfill({ json: { items: [conversation] } }));
+  await page.route(`**/local-api/conversations/${conversation.id}`, (route) => route.fulfill({ json: {
+    conversation: { ...conversation, draftInput: "", messages: [], chatHistory: [] },
+  } }));
+  await page.route("**/local-api/chat/models", (route) => route.fulfill({ json: { items: [], defaults: { text: null, image: null } } }));
+  await page.route("**/local-api/workspace-documents", (route) => route.fulfill({ json: { items: [] } }));
+  await page.route("**/local-api/workspaces/*/contents?kind=artifact", (route) => route.fulfill({ json: { items: [] } }));
+
+  const signIn = async () => {
+    await page.getByLabel("用户名").fill(user.username);
+    await page.getByLabel("密码", { exact: true }).fill("password");
+    await page.getByRole("button", { name: "登录", exact: true }).click();
+  };
+
+  await page.goto(chatPath);
+  await expect(page).toHaveURL(/\/login$/);
+  await signIn();
+  await expect(page).toHaveURL((url) => url.pathname + url.search + url.hash === chatPath);
+  await page.getByRole("button", { name: "管理工作空间，当前 学习资料" }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "退出登录", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "登录工作台" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "管理工作空间，当前 学习资料" })).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "登录工作台" })).toBeVisible();
+  await signIn();
+  await expect(page).toHaveURL((url) => url.pathname === "/" && !url.search && !url.hash);
 });
 
 test("registers and manages a space through its archive and restore cycle", async ({ page }) => {
@@ -219,20 +275,28 @@ test("changes the account password from workspace settings", async ({ page }) =>
   await page.route("**/local-api/auth/me", (route) => route.fulfill({ json: { user } }));
   await page.route("**/local-api/workspaces", (route) => route.fulfill({ json: { items: [] } }));
   let requests = 0;
+  let endpointAvailable = false;
   await page.route("**/local-api/auth/password", (route) => {
     requests++;
     expect(route.request().method()).toBe("PATCH");
     const { currentPassword, newPassword } = route.request().postDataJSON();
     expect(newPassword).toBe("new-passphrase");
-    return currentPassword === "old-passphrase" ? route.fulfill({ status: 204 }) :
-      route.fulfill({ status: 403, json: { error: "当前密码错误。" } });
+    if (currentPassword !== "old-passphrase") return route.fulfill({ status: 403, json: { error: "当前密码错误。" } });
+    return endpointAvailable ? route.fulfill({ status: 204 }) :
+      route.fulfill({ status: 404, json: { error: "Not Found" } });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "修改密码", exact: true }).click();
   await page.getByLabel("当前密码", { exact: true }).fill("wrong-passphrase");
   const newPassword = page.getByLabel("新密码", { exact: true });
-  await newPassword.fill("new-passphrase");
   const confirmation = page.getByLabel("确认新密码", { exact: true });
+  await newPassword.fill("short");
+  await newPassword.blur();
+  await expect(page.getByText("新密码长度须为 8–128 个字符。", { exact: true })).toBeVisible();
+  await newPassword.fill("wrong-passphrase");
+  await newPassword.blur();
+  await expect(page.getByText("新密码须与当前密码不同。", { exact: true })).toBeVisible();
+  await newPassword.fill("new-passphrase");
   await confirmation.fill("different-passphrase");
   await expect(newPassword).toHaveAttribute("type", "password");
   await expect(confirmation).toHaveAttribute("type", "password");
@@ -252,9 +316,22 @@ test("changes the account password from workspace settings", async ({ page }) =>
   await expect(page.getByRole("alert")).toContainText("两次输入的新密码不一致");
   expect(requests).toBe(0);
   await confirmation.fill("new-passphrase");
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("确定修改密码");
+    await dialog.dismiss();
+  });
+  await save.click();
+  expect(requests).toBe(0);
+  await expect(newPassword).toHaveValue("new-passphrase");
+  page.once("dialog", (dialog) => dialog.accept());
   await save.click();
   await expect(page.getByRole("alert")).toContainText("当前密码错误");
   await page.getByLabel("当前密码", { exact: true }).fill("old-passphrase");
+  page.once("dialog", (dialog) => dialog.accept());
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("修改密码接口不可用");
+  endpointAvailable = true;
+  page.once("dialog", (dialog) => dialog.accept());
   await save.click();
   await expect(page.getByRole("status")).toContainText("密码已修改");
   await expect(page.getByLabel("当前密码", { exact: true })).toHaveCount(0);
@@ -305,6 +382,7 @@ test("an old workspace request does not log out the browser while its password c
   await page.getByLabel("当前密码", { exact: true }).fill("old-passphrase");
   await page.getByLabel("新密码", { exact: true }).fill("new-passphrase");
   await page.getByLabel("确认新密码", { exact: true }).fill("new-passphrase");
+  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "保存新密码" }).click();
   await expect.poll(() => passwordUpdating).toBe(true);
   releaseTasks();
@@ -318,5 +396,6 @@ test("an old workspace request does not log out the browser while its password c
 
   activeSession = false;
   await page.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "登录工作台" })).toBeVisible();
 });

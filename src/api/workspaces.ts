@@ -54,6 +54,9 @@ export async function endSession() {
 export function changeAccountPassword(currentPassword: string, newPassword: string) {
   const request = fetch("/local-api/auth/password", jsonRequest("PATCH", { currentPassword, newPassword })).then(async (response) => {
     if (response.status === 401) window.dispatchEvent(new Event(SESSION_EXPIRED));
+    if (response.status === 404 || response.status === 405) {
+      throw new Error("修改密码接口不可用，请更新并重启后端服务后重试。");
+    }
     if (!response.ok) await readApiJson(response);
   });
   pendingPasswordChange = request;
