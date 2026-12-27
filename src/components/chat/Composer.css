@@ -25,6 +25,7 @@
 }
 
 .composer-row {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -450,6 +451,19 @@
   cursor: pointer;
   color: #fff;
   background: rgba(13, 22, 48, 0.7);
+}
+
+@media (width > 768px) {
+  @container (width < 580px) {
+    .composer {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .composer-actions {
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+  }
 }
 
 @media (max-width: 768px) {

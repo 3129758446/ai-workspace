@@ -148,10 +148,24 @@ export function WorkspaceSession() {
   }, [attempt]);
 
   useEffect(() => {
-    const expire = () => { changeWorkspace(); setUser(null); };
-    window.addEventListener(SESSION_EXPIRED, expire);
-    return () => window.removeEventListener(SESSION_EXPIRED, expire);
-  }, []);
+    if (!user) return;
+    let verification: AbortController | undefined;
+    const verifySession = () => {
+      if (verification) return;
+      const controller = new AbortController();
+      verification = controller;
+      void getSession(controller.signal).then((account) => {
+        if (controller.signal.aborted || account?.id === user.id) return;
+        changeWorkspace();
+        setUser(account);
+      }).catch(() => {}).finally(() => { verification = undefined; });
+    };
+    window.addEventListener(SESSION_EXPIRED, verifySession);
+    return () => {
+      verification?.abort();
+      window.removeEventListener(SESSION_EXPIRED, verifySession);
+    };
+  }, [user]);
 
   if (user) return <AccountWorkspaces key={user.id} user={user} onLogout={() => {
     changeWorkspace();

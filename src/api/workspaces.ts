@@ -1,3 +1,7 @@
+import { SESSION_EXPIRED } from "./workspaceFetch";
+
+let pendingPasswordChange: Promise<void> | undefined;
+
 export interface User {
   id: string;
   username: string;
@@ -30,6 +34,8 @@ function jsonRequest(method: "POST" | "PATCH", body: unknown): RequestInit {
 }
 
 export async function getSession(signal: AbortSignal): Promise<User | null> {
+  // 已发出的请求可能仍携带旧 Cookie，等改密响应处理完成再复查会话。
+  await pendingPasswordChange?.catch(() => {});
   const response = await fetch("/local-api/auth/me", { signal, cache: "no-store" });
   if (response.status === 401) return null;
   return (await readApiJson<{ user: User }>(response)).user;
@@ -43,6 +49,19 @@ export async function authenticate(mode: "login" | "register", username: string,
 export async function endSession() {
   const response = await fetch("/local-api/auth/logout", { method: "POST" });
   if (!response.ok && response.status !== 401) await readApiJson(response);
+}
+
+export function changeAccountPassword(currentPassword: string, newPassword: string) {
+  const request = fetch("/local-api/auth/password", jsonRequest("PATCH", { currentPassword, newPassword })).then(async (response) => {
+    if (response.status === 401) window.dispatchEvent(new Event(SESSION_EXPIRED));
+    if (!response.ok) await readApiJson(response);
+  });
+  pendingPasswordChange = request;
+  const clear = () => {
+    if (pendingPasswordChange === request) pendingPasswordChange = undefined;
+  };
+  void request.then(clear, clear);
+  return request;
 }
 
 export async function listWorkspaces(signal: AbortSignal) {
@@ -60,5 +79,4 @@ export async function updateWorkspace(id: string, fields: Partial<WorkspaceField
   const response = await fetch(`/local-api/workspaces/${encodeURIComponent(id)}`, jsonRequest("PATCH", fields));
   return (await readApiJson<{ workspace: Workspace }>(response)).workspace;
 }
-import { SESSION_EXPIRED } from "./workspaceFetch";
 

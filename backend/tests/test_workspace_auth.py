@@ -84,6 +84,42 @@ class WorkspaceConversationRouteTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(os.environ.get("TEST_API_URL"), "requires a running workspace API")
 class WorkspaceAuthTests(unittest.TestCase):
+    def test_password_change_requires_current_credentials_and_rotates_sessions(self):
+        username = "password-change-" + uuid4().hex
+        old_password = "old-example-passphrase"
+        new_password = "new-example-passphrase"
+        credentials = {"username": username, "password": old_password}
+        change = {"currentPassword": old_password, "newPassword": new_password}
+        base_url = os.environ["TEST_API_URL"]
+        with httpx.Client(base_url=base_url) as browser, httpx.Client(base_url=base_url) as other:
+            self.assertEqual(browser.patch("/auth/password", json=change).status_code, 401)
+            registered = browser.post("/auth/register", json=credentials)
+            self.assertEqual(registered.status_code, 201, registered.text)
+            previous_token = browser.cookies.get("ai_workspace_session")
+            self.assertEqual(other.post("/auth/login", json=credentials).status_code, 200)
+            self.assertEqual(browser.patch("/auth/password", json={
+                **change, "currentPassword": "incorrect-password",
+            }).status_code, 403)
+            self.assertEqual(browser.patch("/auth/password", json={
+                **change, "newPassword": "short",
+            }).status_code, 400)
+            self.assertEqual(browser.patch("/auth/password", json=change, headers={
+                "Origin": "https://untrusted.example",
+            }).status_code, 403)
+            self.assertEqual(other.get("/auth/me").status_code, 200)
+            changed = browser.patch("/auth/password", json=change)
+            self.assertEqual(changed.status_code, 204, changed.text)
+            self.assertNotEqual(browser.cookies.get("ai_workspace_session"), previous_token)
+            self.assertEqual(browser.get("/auth/me").json(), registered.json())
+            self.assertEqual(other.get("/auth/me").status_code, 401)
+            self.assertEqual(other.get("/auth/me", headers={
+                "Cookie": f"ai_workspace_session={previous_token}",
+            }).status_code, 401)
+            self.assertEqual(other.post("/auth/login", json=credentials).status_code, 401)
+            self.assertEqual(other.post("/auth/login", json={
+                "username": username, "password": new_password,
+            }).status_code, 200)
+
     def test_cookie_revocation_workspace_scope_and_archive(self):
         # 验证登录会话撤销、空间隔离和归档后的访问行为。
         base_url = os.environ["TEST_API_URL"]

@@ -6,20 +6,15 @@
  */
 
 import { useEffect } from "react";
-import type { RefObject } from "react";
 
 interface UseAppEffectsParams {
   mode: "home" | "chat";
   messagesCount: number;
-  input: string;
-  messageInputRef: RefObject<HTMLTextAreaElement | null>;
 }
 
 export function useAppEffects({
   mode,
   messagesCount,
-  input,
-  messageInputRef,
 }: UseAppEffectsParams) {
   // 切换到其他工作台模块时清理聊天激活态。
   useEffect(() => {
@@ -39,24 +34,4 @@ export function useAppEffects({
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
   }, [mode]);
 
-  // 输入框自适应：先重置再按 scrollHeight 回填，避免删除内容后高度无法回缩。
-  useEffect(() => {
-    const inputEl = messageInputRef.current;
-    if (!inputEl) {
-      return;
-    }
-
-    function fitInput(element: HTMLTextAreaElement) {
-      element.style.overflowY = "hidden";
-      element.style.height = "auto";
-      element.style.height = `${element.scrollHeight}px`;
-      // 高度交由 CSS 在不同视口限制，以实际可见高度决定是否允许滚动。
-      element.style.overflowY = element.scrollHeight > element.clientHeight ? "auto" : "hidden";
-    }
-
-    fitInput(inputEl);
-    const fitOnResize = () => fitInput(inputEl);
-    window.addEventListener("resize", fitOnResize);
-    return () => window.removeEventListener("resize", fitOnResize);
-  }, [input, messageInputRef]);
 }

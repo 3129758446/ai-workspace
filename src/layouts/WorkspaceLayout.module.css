@@ -1,5 +1,5 @@
 .workspace {
-  --workspace-rail-width: 224px;
+  --workspace-rail-width: 0px;
   --workspace-header-height: 64px;
   --workspace-nav-height: 0px;
   --workspace-resource-width: 0px;
@@ -10,8 +10,8 @@
   min-height: 100svh;
 }
 
-.workspace[data-resources="true"] {
-  --workspace-resource-width: clamp(252px, 22vw, 318px);
+.workspace[data-chat="true"][data-rail="true"] {
+  grid-template-columns: var(--workspace-rail-width) var(--chat-sidebar-width) minmax(0, 1fr) var(--workspace-resource-width);
 }
 
 .topbar {
@@ -33,7 +33,7 @@
   display: flex;
   align-items: center;
   gap: 11px;
-  flex: 0 0 var(--workspace-rail-width);
+  flex: 0 0 auto;
   padding: 0 0 0 20px;
   color: var(--text);
   text-decoration: none;
@@ -58,6 +58,64 @@
   background: var(--surface-soft);
 }
 
+.columnToggles {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.columnToggle {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.columnToggle[aria-expanded="true"] {
+  background: var(--surface-soft);
+}
+
+.columnToggle:hover {
+  border-color: var(--line);
+  color: var(--brand-start);
+}
+
+.columnResizeHandle {
+  position: fixed;
+  inset-block: var(--workspace-header-height) 0;
+  z-index: 24;
+  width: 10px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.columnResizeHandle::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  background: var(--line-strong);
+  content: "";
+}
+
+.columnResizeHandle:is(:hover, :active, :focus-visible)::after {
+  background: var(--brand-start);
+}
+
+.historyHost[data-collapsed="true"] > * {
+  display: none;
+}
+
 .rail {
   position: sticky;
   top: var(--workspace-header-height);
@@ -71,6 +129,22 @@
   overflow: auto;
   border-right: 1px solid var(--line);
   background: var(--surface-soft);
+}
+
+.rail[data-collapsed="true"] {
+  gap: 16px;
+  padding-inline: 6px;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.rail[data-collapsed="true"] :is(.railHeading h2, .spaceName, .navLabel) {
+  display: none;
+}
+
+.rail[data-collapsed="true"] :is(.railHeading, .spaceList > button, .navigation a) {
+  justify-content: center;
+  padding-inline: 0;
 }
 
 .navigation,
@@ -127,7 +201,7 @@
   cursor: pointer;
 }
 
-.spaceList > button > span:last-child {
+.spaceName {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -156,29 +230,14 @@
 }
 
 .historyHost {
-  min-height: 180px;
-  flex: 1;
-  border-top: 1px solid var(--line);
-}
-
-.historyHost :global(.sidebar-drawer) {
-  height: 100%;
+  position: sticky;
+  top: var(--workspace-header-height);
+  align-self: start;
+  min-width: 0;
 }
 
 .historyHost :global(.conversation-sidebar) {
   position: static;
-  height: 100%;
-  padding: 12px 2px 0;
-  border: 0;
-  background: transparent;
-}
-
-.historyHost :global(.sidebar-header) {
-  gap: 5px;
-}
-
-.historyHost :global(.conversation-actions) {
-  gap: 0;
 }
 
 .navigation a {
@@ -366,13 +425,7 @@
   background: var(--accent-soft);
 }
 
-@media (max-width: 1020px) {
-  .workspace {
-    --workspace-rail-width: 198px;
-  }
-}
-
-@media (max-width: 850px) {
+@media (width < 851px) {
   .workspace {
     --workspace-rail-width: 0px;
     --workspace-header-height: calc(56px + env(safe-area-inset-top));

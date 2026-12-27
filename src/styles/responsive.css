@@ -104,7 +104,7 @@
 
   .app {
     min-height: calc(100svh - var(--workspace-header-height) - var(--workspace-nav-height) - 50px);
-    padding: 16px 13px calc(138px + env(safe-area-inset-bottom));
+    padding: 16px 13px max(calc(138px + env(safe-area-inset-bottom)), calc(var(--composer-height, 0px) + 16px));
   }
 
   .chat-workspace-title {

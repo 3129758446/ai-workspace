@@ -6,7 +6,7 @@
  * 3. 上传列表作为受控渲染，删除动作通过回调交给上层统一管理资源释放。
  */
 
-import { useEffect, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useState, type ChangeEvent, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { fetchChatModels, type AvailableChatModel } from "../../api/chat";
 import { defaultTurnSelection } from "../../types/chat";
 import type {
@@ -40,6 +40,7 @@ interface ComposerProps {
   onToggleWorkspaceFile?: (file: ChatTurnSelection["files"][number]) => void;
   onToggleWorkspaceNote?: (note: ChatTurnSelection["notes"][number]) => void;
   messageInputRef: RefObject<HTMLTextAreaElement | null>; // 输入框 DOM 引用
+  composerRef?: Ref<HTMLElement>;
   fileInputRef: RefObject<HTMLInputElement | null>; // 文件上传 DOM 引用
   onInputChange: (value: string) => void; // 输入框文字变化
   onSend: () => void; // 发送消息
@@ -65,6 +66,7 @@ export function Composer({
   onToggleWorkspaceFile,
   onToggleWorkspaceNote,
   messageInputRef,
+  composerRef,
   fileInputRef,
   onInputChange,
   onSend,
@@ -87,6 +89,34 @@ export function Composer({
   const [models, setModels] = useState<AvailableChatModel[]>([]);
   const selectedModel = models.find(({ id }) => id === modelProvider);
   useEffect(() => {
+    const textarea = messageInputRef.current;
+    if (!textarea) return;
+
+    function fitInput(element: HTMLTextAreaElement) {
+      element.style.overflowY = "hidden";
+      element.style.height = "auto";
+      element.style.height = `${element.scrollHeight}px`;
+      element.style.overflowY = element.scrollHeight > element.clientHeight ? "auto" : "hidden";
+    }
+
+    fitInput(textarea);
+    let lastWidth = textarea.offsetWidth;
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
+      const width = textarea.offsetWidth;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      fitInput(textarea);
+    });
+    observer?.observe(textarea);
+    const fitOnResize = () => fitInput(textarea);
+    window.addEventListener("resize", fitOnResize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", fitOnResize);
+    };
+  }, [input, messageInputRef]);
+
+  useEffect(() => {
     let current = true;
     void fetchChatModels().then(({ items }) => {
       if (current) setModels(items);
@@ -106,7 +136,7 @@ export function Composer({
   ];
 
   return (
-    <footer className="composer-wrap">
+    <footer className="composer-wrap" ref={composerRef}>
       {/* 上传预览区：展示发送前临时图片，并支持移除 */}
       <section className="upload-preview">
         {uploadingImages.map((item) => (

@@ -5,6 +5,7 @@ from uuid import uuid4
 from anyio import CapacityLimiter, to_thread
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError
+from pydantic import SecretStr
 from sqlalchemy import delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,12 +19,13 @@ from ..schemas.auth import Credentials, UserView
 password_hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2, type=Type.ID)
 password_workers = CapacityLimiter(4)
 
+async def hash_password(password: SecretStr) -> str:
+    return await to_thread.run_sync(password_hasher.hash, password.get_secret_value(), limiter=password_workers)
+
 # 注册用户
 async def register_user(db: AsyncSession, credentials: Credentials) -> UserView | None:
     # 为新账号计算密码哈希并创建用户，处理用户名冲突。
-    password_hash = await to_thread.run_sync(
-        password_hasher.hash, credentials.password.get_secret_value(), limiter=password_workers,
-    )
+    password_hash = await hash_password(credentials.password)
     user_id = await db.scalar(insert(User).values(
         id=str(uuid4()), username=credentials.username, password_hash=password_hash,
     ).on_conflict_do_nothing(constraint="uq_users_username").returning(User.id))
@@ -44,7 +46,7 @@ def verify_password(password: str, password_hash: str | None) -> bool:
         return False
 
 # 验证用户凭据
-async def authenticate_user(db: AsyncSession, credentials: Credentials) -> UserView | None:
+async def authenticate_user(db: AsyncSession, credentials: Credentials) -> tuple[UserView, str] | None:
     # 查找有效账号并验证登录密码。
     # 读完账号即结束事务，密码校验期间不占用数据库连接。
     async with db.begin():
@@ -57,8 +59,25 @@ async def authenticate_user(db: AsyncSession, credentials: Credentials) -> UserV
         limiter=password_workers,
     )
     if row is not None and valid and row.enabled:
-        return UserView(id=row.id, username=credentials.username)
+        return UserView(id=row.id, username=credentials.username), row.password_hash
     return None
+
+async def lock_user_for_session_change(db: AsyncSession, user_id: str) -> User | None:
+    # 登录签发和修改密码共用这把行锁，防止旧密码通过校验后再创建会话。
+    return await db.scalar(select(User).where(User.id == user_id, User.enabled.is_(True)).with_for_update())
+
+
+async def replace_password(db: AsyncSession, user: User, digest: str, password_hash: str) -> str | None:
+    session = await db.scalar(select(UserSession.token_digest).where(
+        UserSession.token_digest == digest, UserSession.user_id == user.id,
+        UserSession.expires_at > datetime.now(UTC),
+    ).with_for_update())
+    if session is None:
+        return None
+    user.password_hash = password_hash
+    await db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+    return await issue_session(db, user.id, None)
+
 
 async def issue_session(db: AsyncSession, user_id: str, previous_digest: str | None) -> str:
     """登录时轮换当前浏览器的会话，其他设备的有效会话可以继续使用。"""

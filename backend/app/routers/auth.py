@@ -10,7 +10,7 @@ from ..config.auth import (
 )
 from ..config.database import get_database
 from ..crud import auth
-from ..schemas.auth import Credentials, UserItem, UserView
+from ..schemas.auth import Credentials, PasswordChange, UserItem, UserView
 
 # 路由
 router = APIRouter(prefix="/auth", tags=["auth"], dependencies=[Depends(require_trusted_origin)])
@@ -40,13 +40,41 @@ async def register(body: Credentials, request: Request, response: Response, db: 
 @router.post("/login", response_model=UserItem)
 async def login(body: Credentials, request: Request, response: Response, db: AsyncSession = Depends(get_database)):
     # 验证登录凭据并为当前浏览器签发会话。
-    user = await auth.authenticate_user(db, body)
-    if user is None:
+    verified = await auth.authenticate_user(db, body)
+    if verified is None:
         raise HTTPException(401, "用户名或密码错误。")
+    user, password_hash = verified
     async with db.begin():
+        account = await auth.lock_user_for_session_change(db, user.id)
+        if account is None or account.password_hash != password_hash:
+            raise HTTPException(401, "用户名或密码错误。")
         token = await auth.issue_session(db, user.id, request_session_digest(request))
     set_session_cookie(request, response, token)
     return {"user": user}
+
+
+@router.patch("/password", status_code=204)
+async def change_password(body: PasswordChange, request: Request, user: UserView = Depends(get_current_user),
+                          db: AsyncSession = Depends(get_database)) -> Response:
+    digest = request_session_digest(request)
+    if digest is None:
+        raise HTTPException(401, "请先登录。")
+    verified = await auth.authenticate_user(db, Credentials(username=user.username, password=body.current_password))
+    if verified is None or verified[0].id != user.id:
+        raise HTTPException(403, "当前密码错误。")
+    if body.current_password == body.new_password:
+        raise HTTPException(400, "新密码须与当前密码不同。")
+    new_hash = await auth.hash_password(body.new_password)
+    async with db.begin():
+        account = await auth.lock_user_for_session_change(db, user.id)
+        if account is None or account.password_hash != verified[1]:
+            raise HTTPException(401, "登录状态已变更，请重新登录。")
+        token = await auth.replace_password(db, account, digest, new_hash)
+        if token is None:
+            raise HTTPException(401, "请先登录。")
+    response = Response(status_code=204)
+    set_session_cookie(request, response, token)
+    return response
 
 # 获取当前用户信息
 @router.get("/me", response_model=UserItem)

@@ -6,7 +6,7 @@
  * 3. 首页和聊天页共用同一套发送链路，但首页只负责创建会话和跳转。
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
@@ -28,6 +28,7 @@ import { useChatStore } from "../../store"; // 聊天状态管理
 // 类型与工具
 import { defaultTurnSelection, type ChatTurnSelection, type Conversation } from "../../types/chat";
 import { sortConversationList } from "../../store/chat/chatStore.helpers";
+import { scrollToBottom } from "../../utils/helpers";
 
 type AppMode = "home" | "chat";
 
@@ -70,6 +71,30 @@ interface RouteState {
 // App 组件：应用主容器，负责协调会话路由、聊天状态、消息发送和页面级交互
 function App({ mode = "chat" }: AppProps) {
   const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const contentRef = useRef<HTMLElement | null>(null);
+  const observeComposer = useCallback((composer: HTMLElement | null) => {
+    const content = contentRef.current;
+    if (!composer || !content) return;
+    let previousHeight = 0;
+
+    const updatePadding = () => {
+      const height = composer.offsetHeight;
+      if (height === previousHeight) return;
+      const distanceToBottom = document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
+      const followBottom = window.scrollY > 0 && distanceToBottom <= 4;
+      previousHeight = height;
+      content.style.setProperty("--composer-height", `${height}px`);
+      if (followBottom) scrollToBottom("auto");
+    };
+
+    updatePadding();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(updatePadding);
+    observer?.observe(composer);
+    return () => {
+      observer?.disconnect();
+      content.style.removeProperty("--composer-height");
+    };
+  }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const routePromptTokenRef = useRef("");
   const [chatScrollPositions] = useState(() => new Map<string, number>());
@@ -211,9 +236,10 @@ function App({ mode = "chat" }: AppProps) {
   // 清空会话
   const handleClearConversation = () => {
     if (!routeConversationId) {
-      setHomeInput("");
+      if (homeInput && window.confirm("确定清空当前输入的草稿？")) setHomeInput("");
       return;
     }
+    if (!window.confirm("确定清空当前会话？该会话及聊天记录将被删除。")) return;
     stopStreaming();
     deleteConversation(routeConversationId);
     setHomeInput("");
@@ -230,6 +256,8 @@ function App({ mode = "chat" }: AppProps) {
 
   // 删除会话
   const handleDeleteConversation = (conversationId: string) => {
+    const title = conversationList.find(({ id }) => id === conversationId)?.title;
+    if (!window.confirm(`确定删除${title ? `“${title}”` : "此会话"}？聊天记录将被删除。`)) return;
     handleDeleteConversationBase(conversationId, stopStreaming);
   };
 
@@ -325,8 +353,6 @@ function App({ mode = "chat" }: AppProps) {
   useAppEffects({
     mode,
     messagesCount: messages.length,
-    input,
-    messageInputRef,
   });
 
   const conversationSidebar = (
@@ -392,7 +418,7 @@ function App({ mode = "chat" }: AppProps) {
       <div className={`app-shell chat-shell ${historyHost ? "chat-shell-with-rail" : ""}`}>
         {historyHost ? createPortal(conversationSidebar, historyHost) : conversationSidebar}
         {/* 聊天内容区域 */}
-        <main className="app">
+        <main className="app" ref={contentRef}>
           {mode === "chat" && messages.length > 0 && (
             <header className="chat-workspace-title"><p>{workspaceName} / AI 对话</p><h1>{mobileConversationTitle}</h1></header>
           )}
@@ -456,6 +482,7 @@ function App({ mode = "chat" }: AppProps) {
             ? current.notes.filter(({ id }) => id !== note.id) : [...current.notes, note],
         }))}
         messageInputRef={messageInputRef}
+        composerRef={observeComposer}
         fileInputRef={fileInputRef}
         onInputChange={handleInputChange}
         onSend={() => void sendMessage()}

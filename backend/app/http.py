@@ -68,6 +68,8 @@ def validation_message(request: Request, error: dict) -> str:
         return "Invalid JSON request body."
     if request.url.path.startswith("/chat/"):
         return "聊天请求无效，请检查模型、消息或图片格式。"
+    if request.url.path == "/auth/password":
+        return "密码格式无效，长度须为 8–128 个字符。"
     if request.url.path.startswith("/auth/"):
         return "登录信息无效，请检查账号与密码格式。"
     route_path = getattr(request.scope.get("route"), "path", "")

@@ -197,7 +197,14 @@
   color: var(--text-soft);
 }
 
+.passwordChangeHint {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--font-small);
+}
+
 .accountCard label,
+.accountPasswordField,
 .workspaceForm,
 .workspaceForm label {
   display: grid;
@@ -206,6 +213,7 @@
 
 .workspaceForm label input,
 .workspaceForm label textarea,
+.workspaceForm .accountPasswordControl input,
 .accountCard input:not([type=checkbox]) {
   width: 100%;
   max-width: none;
@@ -216,6 +224,29 @@
   background: var(--surface);
   color: var(--text);
   font: inherit;
+}
+
+.accountPasswordControl {
+  position: relative;
+}
+
+.accountCard .accountPasswordControl input,
+.workspaceForm .accountPasswordControl input {
+  padding-inline-end: 2.75rem;
+}
+
+.accountPasswordControl input::-ms-reveal {
+  display: none;
+}
+
+.accountPasswordToggle {
+  position: absolute;
+  inset-block: 2px;
+  inset-inline-end: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
 }
 
 .workspaceDialog {

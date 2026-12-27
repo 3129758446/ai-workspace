@@ -396,12 +396,117 @@ test("mobile chat keeps the window scrollbar pinned during streaming", async ({
   expect(distanceFromBottom).toBeLessThanOrEqual(4);
 });
 
-test("desktop chat keeps the sidebar in the page layout", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+test("desktop chat keeps the conversation list in a separate scrollable column", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.route("**/local-api/workspaces", (route) => route.fulfill({
+    json: { items: Array.from({ length: 40 }, (_, index) => ({
+      id: `space-${index}`, name: `工作空间 ${index + 1}`, description: "", learningGoal: "", archivedAt: null,
+    })) },
+  }));
+  await page.route("**/local-api/conversation-list", (route) => route.fulfill({
+    json: { items: Array.from({ length: 40 }, (_, index) => ({
+      id: `chat-${index}`, title: `会话 ${index + 1}`, createdAt: index, updatedAt: index,
+    })) },
+  }));
   await page.goto("/");
 
   await expect(page.locator(".mobile-chat-bar")).toBeHidden();
-  await expect(page.locator(".conversation-sidebar")).toBeVisible();
+  const workspaces = page.getByRole("navigation", { name: "工作空间", exact: true });
+  const sidebar = page.getByRole("complementary").filter({ has: page.getByRole("heading", { name: "会话", exact: true }) });
+  await expect(sidebar.getByRole("article")).toHaveCount(40);
+
+  const rail = workspaces.locator("..");
+  const railBounds = (await rail.boundingBox())!;
+  const sidebarBounds = (await sidebar.boundingBox())!;
+  const composerBounds = (await page.locator(".composer-wrap").boundingBox())!;
+  expect(sidebarBounds.y).toBe(railBounds.y);
+  expect(sidebarBounds.height).toBe(railBounds.height);
+  expect(sidebarBounds.x).toBe(railBounds.x + railBounds.width);
+  expect(composerBounds.x).toBe(sidebarBounds.x + sidebarBounds.width);
+  const inputBounds = (await page.locator("#messageInput").boundingBox())!;
+  expect(inputBounds.width).toBeGreaterThan(composerBounds.width / 2);
+
+  const conversations = sidebar.locator(".conversation-list");
+  await rail.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  expect(await rail.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  expect(await conversations.evaluate((element) => element.scrollTop)).toBe(0);
+  expect(await sidebar.boundingBox()).toEqual(sidebarBounds);
+
+  await conversations.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  expect(await conversations.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect(sidebar.getByRole("searchbox", { name: "搜索会话" })).toBeInViewport();
+  await expect(conversations.getByRole("article").last()).toBeInViewport();
+
+  await page.setViewportSize({ width: 1120, height: 800 });
+  await expect(sidebar).toBeInViewport();
+  await expect(page.getByRole("complementary", { name: "空间概览" })).toHaveCount(0);
+  await page.getByRole("button", { name: "查看空间概览" }).click();
+  await expect(page.getByRole("dialog", { name: "空间概览" })).toBeVisible();
+});
+
+test("desktop columns resize independently and restore their widths after collapsing", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+
+  const workspaceDivider = page.getByRole("separator", { name: "调整工作空间列宽度" });
+  const historyDivider = page.getByRole("separator", { name: "调整会话列宽度" });
+  await expect(workspaceDivider).toBeVisible();
+  await expect(historyDivider).toBeVisible();
+  const initialWorkspaceWidth = Number(await workspaceDivider.getAttribute("aria-valuenow"));
+  const initialHistoryWidth = Number(await historyDivider.getAttribute("aria-valuenow"));
+
+  const workspaceEdge = (await workspaceDivider.boundingBox())!;
+  const startX = workspaceEdge.x + workspaceEdge.width / 2;
+  const startY = workspaceEdge.y + workspaceEdge.height / 2;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + 48, startY, { steps: 5 });
+  await page.mouse.up();
+  const workspaceWidth = initialWorkspaceWidth + 48;
+  await expect(workspaceDivider).toHaveAttribute("aria-valuenow", String(workspaceWidth));
+  await expect(historyDivider).toHaveAttribute("aria-valuenow", String(initialHistoryWidth));
+
+  const historyEdge = (await historyDivider.boundingBox())!;
+  const historyX = historyEdge.x + historyEdge.width / 2;
+  await page.mouse.move(historyX, startY);
+  await page.mouse.down();
+  await page.mouse.move(historyX - 32, startY, { steps: 5 });
+  await page.mouse.up();
+  await historyDivider.press("ArrowRight");
+  const historyWidth = initialHistoryWidth - 24;
+  await expect(workspaceDivider).toHaveAttribute("aria-valuenow", String(workspaceWidth));
+  await expect(historyDivider).toHaveAttribute("aria-valuenow", String(historyWidth));
+
+  const composer = page.locator(".composer-wrap");
+  const composerLeft = async () => (await composer.boundingBox())?.x;
+  await expect.poll(composerLeft).toBe(workspaceWidth + historyWidth);
+  await page.getByRole("button", { name: "折叠工作空间列" }).click();
+  const workspaces = page.getByRole("navigation", { name: "工作空间", exact: true });
+  const workspaceButton = workspaces.getByRole("button", { name: "切换到工作空间 测试工作空间" });
+  await expect(workspaceButton).toBeVisible();
+  await expect(workspaceButton.getByText("测试工作空间", { exact: true })).toBeHidden();
+  const documents = page.getByRole("link", { name: "文档资料", exact: true });
+  await expect(documents).toBeVisible();
+  await expect(documents.locator("span").last()).toBeHidden();
+  const compactWidth = (await workspaces.locator("..").boundingBox())!.width;
+  expect(compactWidth).toBeLessThan(workspaceWidth);
+  await expect.poll(composerLeft).toBe(compactWidth + historyWidth);
+  await page.getByRole("button", { name: "折叠会话列" }).click();
+  await expect(page.getByRole("searchbox", { name: "搜索会话" })).toBeHidden();
+  await expect(historyDivider).toHaveCount(0);
+  await expect.poll(composerLeft).toBe(compactWidth);
+
+  await documents.click();
+  await expect(page).toHaveURL(/\/documents$/);
+  await page.getByRole("link", { name: "AI智能聊天", exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
+
+  await page.reload();
+  await page.getByRole("button", { name: "展开会话列" }).click();
+  await expect(historyDivider).toHaveAttribute("aria-valuenow", String(historyWidth));
+  await page.getByRole("button", { name: "展开工作空间列" }).click();
+  await expect(workspaceDivider).toHaveAttribute("aria-valuenow", String(workspaceWidth));
+  await expect.poll(composerLeft).toBe(workspaceWidth + historyWidth);
 });
 
 test("点击侧边栏“新建”应该返回首页", async ({ page }) => {
@@ -416,4 +521,48 @@ test("点击侧边栏“新建”应该返回首页", async ({ page }) => {
   await page.click(".sidebar-create-btn");
 
   await expect(page).toHaveURL(/\/$/);
+});
+
+test("clearing a saved conversation requires confirmation", async ({ page }) => {
+  await mockChatCompletion(page);
+  await installCleanTestStorage(page);
+  await page.goto("/");
+  await page.locator("#messageInput").fill("要保留的会话");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.locator(".bubble.ai")).toContainText("我是灵犀 AI 助手");
+
+  const clear = page.getByRole("button", { name: "清空当前会话" });
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("聊天记录将被删除");
+    await dialog.dismiss();
+  });
+  await clear.click();
+  await expect(page).toHaveURL(/\/chat\//);
+  await expect(page.getByText("要保留的会话", { exact: true }).last()).toBeVisible();
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await clear.click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator(".conversation-card")).toHaveCount(0);
+});
+
+test("a tall composer leaves the last chat response visible at the bottom", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 550 });
+  await mockChatCompletion(page);
+  await installCleanTestStorage(page);
+  await page.goto("/");
+  const input = page.locator("#messageInput");
+  await input.fill("聊天消息\n".repeat(26));
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  const response = page.locator(".message-row").last();
+  await expect(response).toContainText("我是灵犀 AI 助手");
+  await input.fill("草稿内容\n".repeat(18));
+  const composer = page.locator(".composer-wrap");
+  await expect.poll(async () => (await composer.boundingBox())?.height).toBeGreaterThan(150);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(async () => {
+    const responseBox = await response.boundingBox();
+    const composerBox = await composer.boundingBox();
+    return responseBox && composerBox ? composerBox.y - (responseBox.y + responseBox.height) : -Infinity;
+  }).toBeGreaterThanOrEqual(0);
 });

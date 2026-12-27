@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { User, Workspace, WorkspaceFields } from "../../api/workspaces";
+import { changeAccountPassword, type User, type Workspace, type WorkspaceFields } from "../../api/workspaces";
 import styles from "../../styles/shared/Workspace.module.css";
+import { PasswordField } from "./PasswordField";
 
 interface Props {
   user: User;
@@ -21,6 +22,10 @@ export function WorkspaceSettings({ user, items, selected, onSelect, onCreate, o
   const [editing, setEditing] = useState<string>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordChanged, setPasswordChanged] = useState(false);
+  const [newPasswordVisible, setNewPasswordVisible] = useState(false);
+  const [confirmationVisible, setConfirmationVisible] = useState(false);
   const closeable = Boolean(onClose);
   useEffect(() => {
     const element = dialog.current;
@@ -52,13 +57,31 @@ export function WorkspaceSettings({ user, items, selected, onSelect, onCreate, o
     });
   }
 
-  const body = (
+  function submitPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const data = new FormData(event.currentTarget);
+    const currentPassword = String(data.get("currentPassword"));
+    const newPassword = String(data.get("newPassword"));
+    const length = Array.from(newPassword).length;
+    if (length < 8 || length > 128) {
+      setError("新密码长度须为 8–128 个字符。");
+      return;
+    }
+    if (newPassword !== data.get("confirmPassword")) {
+      setError("两次输入的新密码不一致。");
+      return;
+    }
+    void run(async () => {
+      await changeAccountPassword(currentPassword, newPassword);
+      setChangingPassword(false);
+      setPasswordChanged(true);
+    });
+  }
+
+  const workspaceManagement = (
     <>
-      <header className={styles.workspaceSettingsHeader}>
-        <div><h1 id="workspace-settings-title">工作空间</h1><p>{user.username}</p></div>
-        <button type="button" className={styles.textButton} disabled={busy} onClick={() => void run(onLogout)}>退出登录</button>
-        {onClose && <button type="button" className={styles.textButton} onClick={onClose} disabled={busy}>关闭</button>}
-      </header>
+      {passwordChanged && <p role="status">密码已修改。</p>}
       {items.length > 0 && <ul className={styles.workspaceList}>
         {items.map((item) => (
           <li key={item.id}>
@@ -74,6 +97,7 @@ export function WorkspaceSettings({ user, items, selected, onSelect, onCreate, o
               setError("");
             }}>编辑</button>
             <button type="button" className={styles.textButton} disabled={busy} onClick={() => {
+              if (!item.archivedAt && !window.confirm(`确定归档“${item.name}”？归档后需恢复该空间才能继续访问其中的内容。`)) return;
               void run(() => onUpdate(item.id, { archived: !item.archivedAt }));
             }}>{item.archivedAt ? "恢复" : "归档"}</button>
           </li>
@@ -95,6 +119,43 @@ export function WorkspaceSettings({ user, items, selected, onSelect, onCreate, o
           }}>取消编辑</button>}
         </div>
       </form>
+    </>
+  );
+
+  const body = (
+    <>
+      <header className={styles.workspaceSettingsHeader}>
+        <div><h1 id="workspace-settings-title">{changingPassword ? "修改密码" : "工作空间"}</h1><p>{user.username}</p></div>
+        {!changingPassword && <>
+          <button type="button" className={styles.textButton} disabled={busy} onClick={() => {
+            setError("");
+            setPasswordChanged(false);
+            setNewPasswordVisible(false);
+            setConfirmationVisible(false);
+            setChangingPassword(true);
+          }}>修改密码</button>
+          <button type="button" className={styles.textButton} disabled={busy} onClick={() => void run(onLogout)}>退出登录</button>
+        </>}
+        {onClose && <button type="button" className={styles.textButton} onClick={onClose} disabled={busy}>关闭</button>}
+      </header>
+      {changingPassword ? <form className={styles.workspaceForm} onSubmit={submitPassword}>
+        <input type="hidden" name="username" value={user.username} autoComplete="username" />
+        <label>当前密码<input name="currentPassword" type="password" autoComplete="current-password" autoFocus required disabled={busy} /></label>
+        <PasswordField label="新密码" name="newPassword" autoComplete="new-password" required disabled={busy}
+          aria-describedby="password-change-hint" visible={newPasswordVisible}
+          onToggle={() => setNewPasswordVisible((visible) => !visible)} />
+        <PasswordField label="确认新密码" name="confirmPassword" autoComplete="new-password" required disabled={busy}
+          visible={confirmationVisible} onToggle={() => setConfirmationVisible((visible) => !visible)} />
+        <p id="password-change-hint" className={styles.passwordChangeHint}>新密码须为 8–128 个字符。修改后，其他设备需要重新登录。</p>
+        {error && <p role="alert">{error}</p>}
+        <div className={styles.workspaceActions}>
+          <button type="submit" className={styles.primaryButton} disabled={busy}>{busy ? "正在保存…" : "保存新密码"}</button>
+          <button type="button" className={styles.textButton} disabled={busy} onClick={() => {
+            setError("");
+            setChangingPassword(false);
+          }}>取消</button>
+        </div>
+      </form> : workspaceManagement}
     </>
   );
 

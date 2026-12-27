@@ -16,6 +16,7 @@
 | POST | `/auth/register` | 201 | `{username,password}`，返回 `{user}` 并签发 Cookie |
 | POST | `/auth/login` | 200 | `{username,password}`，返回 `{user}` 并签发 Cookie |
 | GET | `/auth/me` | 200 | `{user: {id,username}}` |
+| PATCH | `/auth/password` | 204 | `{currentPassword,newPassword}`，要求已登录。成功后轮换当前 Cookie 并撤销该账号的旧会话 |
 | POST | `/auth/logout` | 204 | 撤销当前登录会话 |
 | GET | `/workspaces` | 200 | `{items}`，含当前账号的已归档空间 |
 | POST | `/workspaces` | 201 | `{name,description?,learningGoal?}`，返回 `{workspace}` |

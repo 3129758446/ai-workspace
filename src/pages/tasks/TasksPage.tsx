@@ -222,9 +222,12 @@ export function TasksPage() {
                     <button type="button" className={styles.textButton} disabled={busy}
                       aria-label={`编辑任务 ${task.title}`} onClick={() => edit(task)}>编辑</button>
                     <button type="button" className={styles.textButton} disabled={busy} aria-label={`删除任务 ${task.title}`}
-                      onClick={() => void applyChange(() => deleteTask(task.id), () => {
-                        if (editing?.id === task.id) resetForm();
-                      })}>删除</button>
+                      onClick={() => {
+                        if (!window.confirm(`确定删除任务“${task.title}”？`)) return;
+                        void applyChange(() => deleteTask(task.id), () => {
+                          if (editing?.id === task.id) resetForm();
+                        });
+                      }}>删除</button>
                   </div>
                 </li>
               );
