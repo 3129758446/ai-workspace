@@ -18,6 +18,7 @@ from ..schemas.chat import ChatRequest
 # 路由
 router = APIRouter(prefix="/chat", tags=["chat"])
 logger = logging.getLogger("uvicorn.error")
+# 错误，用于将异常映射到 HTTP 状态码。
 STATUS_CODES = {
     "UNKNOWN_MODEL": 400, "UNSUPPORTED_IMAGE": 400, "MODEL_NOT_CONFIGURED": 503,
     "RATE_LIMITED": 429, "UPSTREAM_TIMEOUT": 504,
@@ -28,17 +29,17 @@ STATUS_CODES = {
     "EMBEDDING_RATE_LIMITED": 429, "EMBEDDING_TIMEOUT": 504,
 }
 
-# 错误信息
+
 def error_payload(error: ChatFailure) -> dict:
     # 将聊天异常转换为对外响应所用的错误字段。
     return {"error": {"code": error.code, "message": str(error)}}
 
-# SSE 片段
+
 def sse(data: dict) -> str:
     # 将一段 JSON 数据编码为 SSE 数据帧。
     return f"data: {json.dumps(data, ensure_ascii=True)}\n\n"
 
-# 响应
+
 class ChatResponse(StreamingResponse):
     """发送 SSE，监听客户端断连并负责关闭上游响应。"""
 
@@ -93,10 +94,11 @@ async def wait_for_disconnect(request: Request):
 @router.post("/completions")
 async def complete(body: ChatRequest, request: Request, workspace: WorkspaceAccess):
     """响应头发送前返回 HTTP 错误，开始流式输出后通过 SSE 返回错误。"""
-    chat: ChatService = request.app.state.chat_service
-    request_id = uuid4().hex
-    upstream = AsyncExitStack()
+    chat: ChatService = request.app.state.chat_service # 聊天服务
+    request_id = uuid4().hex    # 请求 ID
+    upstream = AsyncExitStack() # 上游连接的退出栈
 
+    # 准备上下文
     async def prepare_stream():
         """在发送 SSE 响应头之前完成授权、上下文装配和上游连接。"""
         if body.workspace_id is not None and body.workspace_id != workspace.id:
@@ -122,6 +124,7 @@ async def complete(body: ChatRequest, request: Request, workspace: WorkspaceAcce
             description=workspace.description or "", mode=body.resolved_context_mode,
             document_ids=body.document_ids, notes=notes, rag=rag,
         )
+        # 获取上下文后再建立上游连接，避免在等待索引或数据库时占用模型连接池。
         stream = await upstream.enter_async_context(chat.stream(body.model, prepared.messages))
         return stream, prepared.sources
 
@@ -144,9 +147,13 @@ async def complete(body: ChatRequest, request: Request, workspace: WorkspaceAcce
                     # 来源按模型收到的片段顺序发送，序号由实际加入上下文的片段决定。
                     yield sse({"sources": [{
                         "workspaceId": workspace.id,
-                        "conversationId": body.conversation_id, "documentId": source.document_id,
-                        "name": source.name, "chunk": source.chunk,
-                        **({"page": source.page, "version": source.version, "excerpt": source.excerpt}
+                        "conversationId": body.conversation_id, 
+                        "documentId": source.document_id,
+                        "name": source.name, 
+                        "chunk": source.chunk,
+                        **({"page": source.page, 
+                            "version": source.version,
+                            "excerpt": source.excerpt}
                            if source.page is not None else {}),
                     } for source in sources]})
                 yield "data: [DONE]\n\n"
@@ -154,6 +161,7 @@ async def complete(body: ChatRequest, request: Request, workspace: WorkspaceAcce
                 logger.info("Chat stream %s ended: %s", request_id, error.code)
                 yield sse(error_payload(error))
 
+        # 响应头
         response = ChatResponse(chunks(), upstream, request_id)
         # 路由返回后才开始发送正文，上游连接由响应对象接管。
         response_owns_stream = True
@@ -165,10 +173,10 @@ async def complete(body: ChatRequest, request: Request, workspace: WorkspaceAcce
             headers={"X-Request-ID": request_id},
         )
     finally:
-        disconnected.cancel()
+        disconnected.cancel() # 响应头发送成功，取消等待取消。
         if not response_owns_stream:
-            opening.cancel()
-        with anyio.CancelScope(shield=True):
+            opening.cancel() # 响应头发送失败，取消准备上下文。
+        with anyio.CancelScope(shield=True):    
             await asyncio.gather(opening, disconnected, return_exceptions=True)
             if not response_owns_stream:
                 await upstream.aclose()

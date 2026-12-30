@@ -120,6 +120,7 @@ class ChatService:
             "image": next((key for key in ("qwen3.7-plus", "deepseek-flash") if key in available), None),
         }
 
+    # 模型服务，负责与上游模型服务进行交互。
     def validate_request(self, model_id: str, messages: list[dict]) -> Model:
         """在向量检索和供应商调用前校验模型、密钥配置和图片支持。"""
         model = MODELS.get(model_id)
@@ -135,6 +136,7 @@ class ChatService:
             raise ChatFailure("UNSUPPORTED_IMAGE", "所选模型不支持图片，请切换到视觉模型。")
         return model
 
+    # 上游流式，负责处理与上游模型服务的流式通信。
     @asynccontextmanager
     async def stream(self, model_id: str, messages: list[dict]) -> AsyncIterator[AsyncIterator[str]]:
         """上下文管理器持有上游连接，调用方退出时释放连接。"""

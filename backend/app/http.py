@@ -22,7 +22,7 @@ CONVERSATION_ERRORS = {
     "documentFiles": "conversation.documentFiles must be an array.",
 }
 
-
+# 响应快照
 class SnapshotResponse(JSONResponse):
     def render(self, content) -> bytes:
         # 将会话快照编码为可往返读取的 ASCII JSON。
@@ -31,7 +31,7 @@ class SnapshotResponse(JSONResponse):
             "ascii"
         )
 
-
+# 持久化中间件
 class PersistenceMiddleware:
     def __init__(self, app):
         # 保存由持久化中间件包装的 ASGI 应用。
@@ -61,7 +61,7 @@ class PersistenceMiddleware:
 
         await self.app(scope, limited_receive, send)
 
-
+# 错误处理
 def validation_message(request: Request, error: dict) -> str:
     # 根据请求路由和校验项生成对应的错误提示。
     if error["type"] == "json_invalid":
@@ -109,12 +109,12 @@ def validation_message(request: Request, error: dict) -> str:
         return CONVERSATION_ERRORS.get(location[2], "Invalid conversation.")
     return "Request body must include a conversation object."
 
-
+# 请求校验
 async def validation_error(request: Request, exc: RequestValidationError):
     # 将请求校验失败转换为统一格式的 HTTP 400 响应。
     return JSONResponse({"error": validation_message(request, exc.errors()[0])}, status_code=400)
 
-
+# 错误处理
 async def request_error(request: Request, exc: StarletteHTTPException):
     # 将 HTTP 异常转换为统一的 JSON 响应，并保留原响应头。
     message = exc.detail
@@ -122,7 +122,7 @@ async def request_error(request: Request, exc: StarletteHTTPException):
         message = "Invalid JSON request body."
     return JSONResponse({"error": message}, status_code=exc.status_code, headers=exc.headers)
 
-
+# 错误处理，
 async def server_error(request: Request, exc: Exception):
     # 记录未处理的异常，并向客户端返回通用的 HTTP 500 响应。
     logger.error("Unhandled persistence error (%s %s)", request.method, request.scope.get("route"),

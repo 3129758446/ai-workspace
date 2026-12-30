@@ -14,7 +14,7 @@ DEFAULT_EMBEDDING_URL = (
     "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding/text-embedding"
 )
 
-
+# 百炼向量模型
 class DashScopeEmbeddings:
     def __init__(self, client: httpx.AsyncClient, key: str, model: str, endpoint: str):
         # 初始化 DashScope 向量模型配置和 HTTP 客户端。

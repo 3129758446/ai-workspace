@@ -51,6 +51,7 @@ def create_app() -> FastAPI:
                     "dashscope": settings.dashscope_api_key.get_secret_value(),
                     "deepseek": settings.deepseek_api_key.get_secret_value(),
                 })
+                # Embedding 客户端使用 DashScope Embeddings，优先使用 DashScope Embedding API Key，如果没有则使用 DashScope API Key。
                 embedding = DashScopeEmbeddings(
                     client,
                     settings.dashscope_embedding_api_key.get_secret_value()
@@ -58,11 +59,13 @@ def create_app() -> FastAPI:
                     settings.embedding_model,
                     DEFAULT_EMBEDDING_URL,
                 )
+                # RAG 索引
                 app.state.document_rag = DocumentRag(
                     PgDocumentRepository(app.state.session_factory, embedding.model),
                     embedding,
                     settings.embedding_max_distance,
                 )
+                # 启动 PDF worker，处理上传的 PDF 文档并将其拆分为文档块存入数据库。
                 worker = asyncio.create_task(run_pdf_worker(app.state.session_factory, settings.pdf_storage_dir.resolve()))
                 try:
                     yield
@@ -73,6 +76,7 @@ def create_app() -> FastAPI:
         finally:
             await engine.dispose()
 
+    # 创建 HTTP 应用
     app = FastAPI(
         title="ai-workspace",
         lifespan=lifespan,
@@ -83,8 +87,9 @@ def create_app() -> FastAPI:
             Exception: server_error,
         },
     )
-    app.state.settings = settings
-    app.add_middleware(PersistenceMiddleware)
+    app.state.settings = settings # 配置对象
+    app.add_middleware(PersistenceMiddleware) # 持久化中间件 
+    # CORS 中间件，允许前端跨域请求，Cookie 鉴权只允许显式配置的前端来源。
     app.add_middleware(
         CORSMiddleware,
         # Cookie 鉴权只允许显式配置的前端来源。
@@ -94,13 +99,13 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type", "X-Workspace-Id"],
     )
-    app.include_router(router)
-    app.include_router(documents_router)
-    app.include_router(tasks_router)
-    app.include_router(chat_router)
-    app.include_router(auth_router)
-    app.include_router(workspaces_router)
-    app.include_router(workspace_documents_router)
-    app.include_router(workspace_content_router)
-    app.include_router(pdf_router)
+    app.include_router(router) # 会话
+    app.include_router(documents_router) # 文档
+    app.include_router(tasks_router) # 任务
+    app.include_router(chat_router) # 聊天
+    app.include_router(auth_router) # 鉴权
+    app.include_router(workspaces_router) # 工作空间
+    app.include_router(workspace_documents_router) # 工作空间文档
+    app.include_router(workspace_content_router) # 工作空间内容
+    app.include_router(pdf_router) # PDF 文档
     return app

@@ -1,5 +1,4 @@
-"""Assemble a bounded model request from the authorized resources for one turn."""
-
+"""描述了聊天上下文管理模块。"""
 import json
 from dataclasses import dataclass
 from typing import Literal
@@ -65,7 +64,7 @@ def message_cost(message: dict, *, count_images: bool) -> int:
         for part in content
     )
 
-
+# 计算最近消息
 def recent_messages(messages: list[dict]) -> list[dict]:
     """Keep the current turn intact and retain a contiguous suffix of recent history."""
     cleaned = clean_messages(messages)
@@ -113,6 +112,7 @@ def context_blocks(goal: str, description: str, notes: list[ContextNote]) -> str
     return "\n\n".join(blocks)
 
 
+# 准备上下文，根据用户输入和工作空间信息生成模型所需的上下文。
 async def prepare_context(
     messages: list[dict], *, workspace_id: str, goal: str, description: str, mode: ContextMode,
     document_ids: tuple[str, ...] | None, notes: list[ContextNote], rag: DocumentRag | None,

@@ -16,7 +16,7 @@ MAX_TEXT_CHARS = 240_000
 class PdfProblem(ValueError):
     pass
 
-
+# 运行时，将 PDF 输入作为参数，将结果输出为 JSON。
 def extract_pages(path: Path, expected_digest: str | None = None) -> list[str]:
     """Keep empty pages so the index still matches the physical PDF page."""
     from pypdf import PdfReader

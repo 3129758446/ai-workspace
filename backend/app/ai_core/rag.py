@@ -99,7 +99,7 @@ def split_document(text: str) -> list[str]:
     # 返回带重叠切分后的文档片段正文。
     return [content for _, content in split_with_offsets(text)]
 
-
+# 带重叠切分
 def split_with_offsets(text: str) -> list[tuple[int, str]]:
     """优先在换行处切分，保留重叠内容和字符起点。"""
     chunks = []
@@ -119,12 +119,12 @@ def split_with_offsets(text: str) -> list[tuple[int, str]]:
         start = end - OVERLAP
     return chunks
 
-
+# 索引版本
 def index_version(model: str, text: str) -> str:
     """切分规则、向量模型或正文变化时，旧索引需要重建。"""
     return hashlib.sha256(f"paragraph-v1:{model}\0{text}".encode()).hexdigest()
 
-
+# 预处理
 def pdf_passages(document: SourceDocument) -> list[Passage]:
     # 按 PDF 物理页切分正文，并记录片段页码和页内偏移。
     # Never let a chunk cross a physical page boundary, even if that page is empty.
@@ -133,14 +133,14 @@ def pdf_passages(document: SourceDocument) -> list[Passage]:
     return [Passage(document.id, position, text, page=page, offset=offset)
             for position, (page, offset, text) in enumerate(located)]
 
-
+# 采样
 def sample_passages(passages: list[Passage], count: int) -> list[Passage]:
     # 在一组资料片段中均匀抽取指定数量的片段。
     if count <= 1:
         return passages[:count]
     return [passages[round(index * (len(passages) - 1) / (count - 1))] for index in range(count)]
 
-
+# 引用
 def limit_citation_passages(passages: list[Passage]) -> list[Passage]:
     # 在引用数上限内为各份资料分配并抽取保留片段。
     if len(passages) <= MAX_DOCUMENT_CITATIONS:
@@ -158,7 +158,7 @@ def limit_citation_passages(passages: list[Passage]) -> list[Passage]:
         remaining -= count
     return [item for item in passages if (item.document_id, item.position) in selected]
 
-
+# 索引版本
 def document_index_version(model: str, document: SourceDocument) -> str:
     # 根据正文、向量模型及 PDF 原件版本生成索引版本。
     material = document.text
@@ -166,14 +166,14 @@ def document_index_version(model: str, document: SourceDocument) -> str:
         material = f"pdf-{document.parser_version}:{document.file_hash}:" + material
     return index_version(model, material)
 
-
+# 清理
 def without_legacy_context(text: str) -> str:
     # 从带旧版资料前缀的问题中提取用户原始正文。
     if text.startswith(LEGACY_PREFIXES) and "\n用户问题：" in text:
         return text.rsplit("\n用户问题：", 1)[1]
     return text
 
-
+# 清理
 def clean_messages(messages: list[dict]) -> list[dict]:
     """清除旧版前端附加的文档正文，避免每轮重复注入。"""
     def clean_message(message: dict) -> dict:
@@ -190,7 +190,7 @@ def clean_messages(messages: list[dict]) -> list[dict]:
 
     return [clean_message(message) for message in messages]
 
-
+# 预处理
 class DocumentRag:
     def __init__(self, repository: DocumentRepository, embedder: Embedder, max_distance: float = .5):
         # 保存检索仓库、向量服务和相似度距离阈值。
@@ -199,6 +199,7 @@ class DocumentRag:
         self.max_distance = max_distance
         self._locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 
+    # 检索
     async def prepare(self, conversation_id: str | None, document_ids: tuple[str, ...] | None,
                       messages: list[dict], *, max_evidence_bytes: int | None = None) -> PreparedChat:
         """在当前工作空间检索证据，仅扩充本轮问题，保留原始聊天历史。"""
@@ -279,6 +280,7 @@ class DocumentRag:
             return original
         return self._with_context(conversation_id, documents, messages, question, passages, explicit, max_evidence_bytes)
 
+    # 索引，串行处理同一进程内的首次索引，避免重复计算向量。
     async def _index(self, conversation_id: str, documents: list[SourceDocument]) -> dict[str, str]:
         """复用已有片段，同一进程内串行处理空间文档的首次索引。"""
         versions = {}
