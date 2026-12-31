@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.ai_core.chat import ChatFailure
 from app.ai_core.embeddings import DIMENSIONS, DashScopeEmbeddings
-from app.ai_core.rag import DocumentRag, Passage, SourceDocument, index_version, pdf_passages
+from app.ai_core.rag import CHUNK_CHARS, DocumentRag, Passage, SourceDocument, index_version, pdf_passages, split_document
 from app.config.database import make_async_engine
 from app.config.settings import Settings
 from app.crud.document_chunks import PgDocumentRepository
@@ -57,7 +57,8 @@ class MemoryRepository:
         passages = [passage for passage in self.passages if passage.document_id in versions]
         if identifier is not None:
             pattern = rf"(?<![A-Za-z0-9_-]){re.escape(identifier)}(?![A-Za-z0-9_-])"
-            passages = [passage for passage in passages if re.search(pattern, passage.text, re.IGNORECASE)]
+            passages = [replace(passage, identifier_spans=(match.span(),)) for passage in passages
+                        if (match := re.search(pattern, passage.text, re.IGNORECASE))]
         return passages[:limit]
 
 
@@ -102,6 +103,10 @@ class DocumentRagTests(unittest.IsolatedAsyncioTestCase):
         automatic = await rag.prepare("space", None, messages)
         self.assertEqual({source.page for source in automatic.sources}, {1})
 
+        messages[-1]["content"] += " The relevant handbook series is GUIDE-404."
+        unmatched = await rag.prepare("space", ("a", "b"), messages)
+        self.assertIn("Warehouse temperature is 27 degrees.", unmatched.messages[-1]["content"])
+
     async def test_exact_identifiers_recover_missed_evidence_without_prefix_or_duplicate_matches(self):
         document = SourceDocument("a", "journal.md", "Long indexed document " * 500)
         candidates = [Passage("a", index, f"ORB-48170 uses WILLOW-{index}.", .2) for index in range(6)]
@@ -122,6 +127,32 @@ class DocumentRagTests(unittest.IsolatedAsyncioTestCase):
             {"role": "user", "content": "Look up ORB-4818."},
         ])
         self.assertEqual([source.chunk for source in missing.sources], [1, 2, 3, 4, 5, 6])
+
+    async def test_exact_identifier_uses_the_full_question_without_matching_a_truncated_prefix(self):
+        document = SourceDocument("a", "journal.md", "Long indexed document " * 500)
+        rag = DocumentRag(MemoryRepository([document], [
+            Passage("a", 0, "ORB-4817 uses MAPLE-914.", .80),
+            Passage("a", 1, "ORB-48170 uses WILLOW-601.", .80),
+        ]), Embeddings())
+        question = "x" * (3000 - len(" ORB-4817")) + " ORB-48170."
+
+        reply = await rag.prepare("space", ("a",), [{"role": "user", "content": question}])
+
+        self.assertEqual([source.chunk for source in reply.sources], [2])
+        self.assertIn("ORB-48170 uses WILLOW-601.", reply.messages[-1]["content"])
+
+    async def test_exact_evidence_keeps_the_matched_identifier_when_the_prompt_budget_is_tight(self):
+        page = "背景信息" * 220 + " ORB-4817 uses MAPLE-914."
+        document = SourceDocument("a", "journal.pdf", page * 6, (page,))
+        rag = DocumentRag(MemoryRepository([document], [
+            Passage("a", 0, page, .80, page=1, offset=0),
+        ]), Embeddings())
+
+        reply = await rag.prepare("space", ("a",), [{"role": "user", "content": "Look up ORB-4817."}],
+                                  max_evidence_bytes=160)
+
+        self.assertEqual([(source.chunk, source.page) for source in reply.sources], [(1, 1)])
+        self.assertIn("ORB-4817 uses MAPLE-914.", reply.messages[-1]["content"])
 
     async def test_overlapping_vector_passages_share_evidence_without_losing_page_content(self):
         page = "\n".join(f"Record {index:03d} describes one distinct recovery step." for index in range(140))
@@ -311,6 +342,7 @@ class PgVectorRepositoryTests(unittest.TestCase):
             first, second, owner = (str(uuid4()) for _ in range(3))
             same_id = "same-doc-id"
             close = [1.] + [0.] * (DIMENSIONS - 1)
+            nearer = [.6, .8] + [0.] * (DIMENSIONS - 2)
             far = [0., 1.] + [0.] * (DIMENSIONS - 2)
             try:
                 self.assertTrue(await repository.available())
@@ -319,25 +351,33 @@ class PgVectorRepositoryTests(unittest.TestCase):
                     await db.flush()
                     db.add_all([Workspace(id=space, owner_id=owner, name="向量测试") for space in (first, second)])
                 for conversation, body in ((first, "第一会话"), (second, "第二会话")):
+                    prefix = f"{body}，"
+                    truncated = " ORB-4817"
+                    first_chunk = prefix + "x" * (CHUNK_CHARS - len(prefix) - len(truncated)) + truncated
+                    source_text = first_chunk + "0 " + "z" * 810 + " ORB-4817 true record."
+                    chunks = split_document(source_text)
+                    self.assertEqual(len(chunks), 3)
                     async with sessions.begin() as db:
                         await merge_documents(db, conversation, [DocumentUpload(
-                            id=same_id, name="测试.md", text=body, size=10,
+                            id=same_id, name="测试.md", text=source_text, size=len(source_text.encode("utf-8")),
                             type="text/markdown", extension="md", createdAt=1,
                         )])
                     doc, = await repository.load(conversation, None)
                     version = index_version(repository.embedding_model, doc.text)
                     self.assertTrue(await repository.store(
-                        conversation, doc, version, [f"{body}，较远 ORB-4817", f"{body}，相关 ORB-48170"], [far, close],
+                        conversation, doc, version, chunks, [nearer, close, far],
                     ))
                     self.assertTrue(await repository.indexed(conversation, same_id, version))
                 doc, = await repository.load(first, (same_id,))
                 version = index_version(repository.embedding_model, doc.text)
                 hits = await repository.search(first, {same_id: version}, close, 3)
-                self.assertEqual([hit.position for hit in hits], [1, 0])
-                self.assertEqual(hits[0].text, "第一会话，相关 ORB-48170")
+                self.assertEqual([hit.position for hit in hits], [1, 0, 2])
+                self.assertTrue(hits[1].text.startswith("第一会话，"))
                 self.assertFalse(await repository.search(second, {same_id: version}, close, 3))
-                exact = await repository.search(first, {same_id: version}, close, 3, identifier="orb-4817")
-                self.assertEqual([hit.position for hit in exact], [0])
+                exact = await repository.search(first, {same_id: version}, close, 1, identifier="orb-4817")
+                self.assertEqual([hit.position for hit in exact], [2])
+                span_start, span_end = exact[0].identifier_spans[0]
+                self.assertEqual(exact[0].text[span_start:span_end], "ORB-4817")
                 self.assertFalse(await repository.search(second, {same_id: version}, close, 3, identifier="ORB-4817"))
                 async with sessions.begin() as db:
                     await db.execute(update(WorkspaceDocument).where(

@@ -1,9 +1,10 @@
 import re
+from dataclasses import replace
 
 from sqlalchemy import delete, insert, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ..ai_core.rag import Passage, SourceDocument, clean_text, document_index_version, pdf_passages
+from ..ai_core.rag import Passage, SourceDocument, clean_text, document_index_version, pdf_passages, split_with_offsets
 from ..models.workspace_document import WorkspaceDocument
 from ..models.workspace_document_chunk import WorkspaceDocumentChunk
 
@@ -93,10 +94,14 @@ class PgDocumentRepository:
                 WorkspaceDocument.status == "ready",
             ).with_for_update(read=True))
             # 用工作空间、文件和内容版本三项约束召回。同一文件的过期向量不能形成引用。
-            live_versions = [
-                (row.id, versions[row.id]) for row in current if (source := document_source(row)).text
-                and document_index_version(self.embedding_model, source) == versions[row.id]
-            ]
+            live_versions = []
+            live_sources = {}
+            for row in current:
+                source = document_source(row)
+                if source.text and document_index_version(self.embedding_model, source) == versions[row.id]:
+                    live_versions.append((row.id, versions[row.id]))
+                    if identifier is not None:
+                        live_sources[row.id] = source
             distance = WorkspaceDocumentChunk.embedding.cosine_distance(query).label("distance")
             statement = select(
                 WorkspaceDocumentChunk.document_id, WorkspaceDocumentChunk.position, WorkspaceDocumentChunk.text, distance,
@@ -104,11 +109,37 @@ class PgDocumentRepository:
             ).where(
                 WorkspaceDocumentChunk.workspace_id == workspace_id,
                 tuple_(WorkspaceDocumentChunk.document_id, WorkspaceDocumentChunk.version).in_(live_versions),
-            )
-            if identifier is not None:
-                pattern = rf"(?<![A-Za-z0-9_-]){re.escape(identifier)}(?![A-Za-z0-9_-])"
-                statement = statement.where(WorkspaceDocumentChunk.text.bool_op("~*")(pattern))
-            rows = await db.execute(
-                statement.order_by(distance, WorkspaceDocumentChunk.document_id, WorkspaceDocumentChunk.position).limit(limit)
-            )
-            return [Passage(*row) for row in rows]
+            ).order_by(distance, WorkspaceDocumentChunk.document_id, WorkspaceDocumentChunk.position)
+            if identifier is None or limit == 0:
+                rows = await db.execute(statement.limit(limit))
+                return [Passage(*row) for row in rows]
+
+            pattern = rf"(?<![A-Za-z0-9_-]){re.escape(identifier)}(?![A-Za-z0-9_-])"
+            matcher = re.compile(pattern, re.IGNORECASE | re.ASCII)
+            locations: dict[str, list[tuple[str, int]]] = {}
+            matches = []
+            # SQL 先筛选片段，再在原文中核验边界。不能用片段的结束位置充当编号边界。
+            rows = await db.stream(statement.where(WorkspaceDocumentChunk.text.bool_op("~*")(pattern)))
+            try:
+                async for row in rows.yield_per(32):
+                    passage = Passage(*row)
+                    if passage.document_id not in locations:
+                        source = live_sources[passage.document_id]
+                        locations[passage.document_id] = [
+                            (original, offset) for original in source.pages or (source.text,)
+                            for offset, _ in split_with_offsets(original)
+                        ]
+                    chunks = locations[passage.document_id]
+                    if not 0 <= passage.position < len(chunks):
+                        continue
+                    original, offset = chunks[passage.position]
+                    end = offset + len(passage.text)
+                    hit = matcher.search(original, offset, end + 1)
+                    if original.startswith(passage.text, offset) and hit is not None and hit.end() <= end:
+                        span = (hit.start() - offset, hit.end() - offset)
+                        matches.append(replace(passage, identifier_spans=(span,)))
+                        if len(matches) == limit:
+                            break
+            finally:
+                await rows.close()
+            return matches

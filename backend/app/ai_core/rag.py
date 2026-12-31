@@ -52,6 +52,7 @@ class Passage:
     distance: float | None = None
     page: int | None = None
     offset: int | None = None
+    identifier_spans: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -199,6 +200,26 @@ def passage_label(number: int, name: str, passage: Passage) -> str:
     label = f"[{number}] {name}，片段 {passage.position + 1}"
     return label if passage.page is None else f"{label}，第 {passage.page} 页"
 
+def fit_passage(passage: Passage, max_chars: int, max_bytes: int | None) -> Passage:
+    def clip(start: int) -> str:
+        text = passage.text[start:start + max_chars]
+        if max_bytes is not None:
+            text = text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
+        return text
+
+    text = clip(0)
+    if not passage.identifier_spans or any(end <= len(text) for _, end in passage.identifier_spans):
+        return replace(passage, text=text)
+
+    # 前缀放不下编号时，紧贴已核验的匹配位置保留一小段前后文。
+    for start, end in passage.identifier_spans:
+        for window_start in (max(0, start - 16), start):
+            text = clip(window_start)
+            if window_start + len(text) >= end:
+                offset = passage.offset + window_start if passage.offset is not None else None
+                return replace(passage, text=text, offset=offset)
+    return replace(passage, text="")
+
 
 # 索引版本
 def document_index_version(model: str, document: SourceDocument) -> str:
@@ -305,10 +326,19 @@ class DocumentRag:
                 query = (await self.embedder.embed([search_text], "query"))[0]
                 matches = await self.repository.search(conversation_id, versions, query, TOP_K)
                 identifiers = dict.fromkeys(
-                    term.upper() for term in STRUCTURED_IDENTIFIER.findall(search_text)
+                    term.upper() for term in STRUCTURED_IDENTIFIER.findall(question)
                     if len(term) <= 64 and any(char.isdigit() for char in term)
                 )
-                if document_ids and not identifiers:
+                exact: dict[tuple[str, int], Passage] = {}
+                for code in tuple(identifiers)[:MAX_EXACT_IDENTIFIERS]:
+                    # 编号命中先占证据位，余弦距离只用于选取同编号下更相关的片段。
+                    for match in await self.repository.search(conversation_id, versions, query, 1, identifier=code):
+                        if match.document_id in versions:
+                            key = (match.document_id, match.position)
+                            prior = exact.get(key, match)
+                            spans = tuple(dict.fromkeys((*prior.identifier_spans, *match.identifier_spans)))
+                            exact[key] = replace(prior, identifier_spans=spans)
+                if document_ids and not exact:
                     new_pages = await self._expand_concentrated_pdf_search(conversation_id, versions, query, matches)
                     # 先保留两个最相关的原片段，再给新页留预算，其余原候选仍可进入上下文。
                     matches[PDF_PAGE_RESERVE:PDF_PAGE_RESERVE] = new_pages
@@ -318,12 +348,6 @@ class DocumentRag:
                     for identifier, version in versions.items():
                         if identifier not in represented:
                             matches.extend(await self.repository.search(conversation_id, {identifier: version}, query, 1))
-                exact: dict[tuple[str, int], Passage] = {}
-                for code in tuple(identifiers)[:MAX_EXACT_IDENTIFIERS]:
-                    # 编号命中先占证据位，余弦距离只用于选取同编号下更相关的片段。
-                    for match in await self.repository.search(conversation_id, versions, query, 1, identifier=code):
-                        if match.document_id in versions:
-                            exact.setdefault((match.document_id, match.position), match)
             except ChatFailure:
                 # 普通聊天允许跳过检索，明确的文档问答需要告知用户检索失败。
                 if explicit:
@@ -397,14 +421,16 @@ class DocumentRag:
             if budget < 100:
                 continue
             label = passage_label(len(selected) + 1, names[passage.document_id], passage)
-            text = passage.text[:max(0, budget - len(label) - 2)]
+            byte_limit = None
             if remaining_bytes is not None:
                 overhead = len(label.encode("utf-8")) + 3
                 byte_budget = min(remaining_bytes, bytes_by_file[passage.document_id]) if explicit else remaining_bytes
-                text = text.encode("utf-8")[:max(0, byte_budget - overhead)].decode("utf-8", errors="ignore")
+                byte_limit = max(0, byte_budget - overhead)
+            fitted = fit_passage(passage, max(0, budget - len(label) - 2), byte_limit)
+            text = fitted.text
             if not text:
                 continue
-            selected.append(replace(passage, text=text))
+            selected.append(fitted)
             block_size = len(label) + 1 + len(text)
             remaining -= block_size
             if remaining_bytes is not None:
