@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import unittest
+from dataclasses import replace
 from uuid import uuid4
 
 import httpx
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.ai_core.chat import ChatFailure
 from app.ai_core.embeddings import DIMENSIONS, DashScopeEmbeddings
-from app.ai_core.rag import DocumentRag, Passage, SourceDocument, index_version
+from app.ai_core.rag import DocumentRag, Passage, SourceDocument, index_version, pdf_passages
 from app.config.database import make_async_engine
 from app.config.settings import Settings
 from app.crud.document_chunks import PgDocumentRepository
@@ -70,6 +71,35 @@ class Embeddings:
 
 
 class DocumentRagTests(unittest.IsolatedAsyncioTestCase):
+    async def test_overlapping_vector_passages_share_evidence_without_losing_page_content(self):
+        page = "\n".join(f"Record {index:03d} describes one distinct recovery step." for index in range(140))
+        documents = [
+            SourceDocument("a", "first.pdf", page * 2, (page, page), "a" * 64, 1),
+            SourceDocument("b", "second.pdf", page, (page,), "b" * 64, 1),
+        ]
+        first_page, second_page = ([p for p in pdf_passages(documents[0]) if p.page == number] for number in (1, 2))
+        other_file = pdf_passages(documents[1])[0]
+        passages = [first_page[1], first_page[0], first_page[3], second_page[0], other_file]
+        matches = [replace(passage, distance=.1) for passage in passages]
+        messages = [{"role": "user", "content": "Compare the recovery procedures."}]
+
+        prepared = await DocumentRag(MemoryRepository(documents, matches), Embeddings()).prepare(
+            "space", ("a", "b"), messages)
+
+        self.assertEqual([(source.document_id, source.page, source.chunk) for source in prepared.sources],
+                         [("a", 1, first_page[0].position + 1), ("a", 1, first_page[3].position + 1),
+                          ("a", 2, second_page[0].position + 1), ("b", 1, other_file.position + 1)])
+        content = prepared.messages[-1]["content"]
+        end = first_page[1].offset + len(first_page[1].text)
+        self.assertIn(page[:end], content)
+        self.assertIn(first_page[3].text, content)
+        self.assertEqual(prepared.sources[0].excerpt, " ".join(first_page[0].text.split())[:160])
+
+        limited = await DocumentRag(MemoryRepository(documents[:1], matches[:3]), Embeddings()).prepare(
+            "space", ("a",), messages, max_evidence_bytes=300)
+        self.assertEqual([source.chunk for source in limited.sources], [first_page[1].position + 1])
+        self.assertIn(first_page[1].text[:150], limited.messages[-1]["content"])
+
     async def test_explicit_document_question_reports_missing_evidence_in_an_empty_space(self):
         # 验证空空间里的明确资料问答会报告缺少证据。
         messages = [{"role": "user", "content": "根据文档说明审批规则。"}]

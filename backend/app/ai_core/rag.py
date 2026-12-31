@@ -3,7 +3,7 @@
 import asyncio
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 from weakref import WeakValueDictionary
 
@@ -158,6 +158,44 @@ def limit_citation_passages(passages: list[Passage]) -> list[Passage]:
         remaining -= count
     return [item for item in passages if (item.document_id, item.position) in selected]
 
+
+def merge_overlapping_pdf_evidence(passages: list[Passage], documents: list[SourceDocument]) -> list[Passage]:
+    """合并同一物理页中已入选且实际重叠的向量证据。"""
+    pages_by_file = {document.id: document.pages for document in documents}
+    by_page: dict[tuple[str, int], list[tuple[int, int, int]]] = {}
+    for rank, passage in enumerate(passages):
+        pages = pages_by_file[passage.document_id]
+        if (passage.distance is None or passage.page is None or not 1 <= passage.page <= len(pages)
+                or passage.offset is None or passage.offset < 0):
+            continue
+        if pages[passage.page - 1].startswith(passage.text, passage.offset):
+            end = passage.offset + len(passage.text)
+            by_page.setdefault((passage.document_id, passage.page), []).append((passage.offset, end, rank))
+
+    result = dict(enumerate(passages))
+    for (document_id, page), spans in by_page.items():
+        text = pages_by_file[document_id][page - 1]
+        spans.sort()
+        start, end, anchor = spans[0]
+        rank = anchor
+        for next_start, next_end, next_rank in spans[1:]:
+            if next_start >= end:
+                start, end, anchor = next_start, next_end, next_rank
+                rank = anchor
+                continue
+            # 保留合并组的最高排序位置，引用指向合并正文起点对应的原始片段。
+            del result[rank], result[next_rank]
+            rank = min(rank, next_rank)
+            end = max(end, next_end)
+            result[rank] = replace(passages[anchor], text=text[start:end])
+    return [result[rank] for rank in sorted(result)]
+
+# 标签，用于标识片段
+def passage_label(number: int, name: str, passage: Passage) -> str:
+    label = f"[{number}] {name}，片段 {passage.position + 1}"
+    return label if passage.page is None else f"{label}，第 {passage.page} 页"
+
+
 # 索引版本
 def document_index_version(model: str, document: SourceDocument) -> str:
     # 根据正文、向量模型及 PDF 原件版本生成索引版本。
@@ -302,7 +340,7 @@ class DocumentRag:
         passages = limit_citation_passages(passages)
         names = {document.id: document.name for document in documents}
         fingerprints = {document.id: document.file_hash for document in documents}
-        sources, blocks = [], []
+        selected = []
         # 显式文档问答为各份资料预留额度，避免先处理的文档占满上下文。
         represented = max(1, len({passage.document_id for passage in passages}))
         per_file = CONTEXT_CHARS // represented
@@ -314,9 +352,7 @@ class DocumentRag:
             budget = min(remaining, remaining_by_file[passage.document_id]) if explicit else remaining
             if budget < 100:
                 continue
-            label = f"[{len(sources) + 1}] {names[passage.document_id]}，片段 {passage.position + 1}"
-            if passage.page is not None:
-                label += f"，第 {passage.page} 页"
+            label = passage_label(len(selected) + 1, names[passage.document_id], passage)
             text = passage.text[:max(0, budget - len(label) - 2)]
             if remaining_bytes is not None:
                 overhead = len(label.encode("utf-8")) + 3
@@ -324,17 +360,23 @@ class DocumentRag:
                 text = text.encode("utf-8")[:max(0, byte_budget - overhead)].decode("utf-8", errors="ignore")
             if not text:
                 continue
-            block = f"{label}\n{text}"
-            blocks.append(block)
-            remaining -= len(block)
+            selected.append(replace(passage, text=text))
+            block_size = len(label) + 1 + len(text)
+            remaining -= block_size
             if remaining_bytes is not None:
-                used = len(block.encode("utf-8")) + 2
+                used = len(label.encode("utf-8")) + len(text.encode("utf-8")) + 3
                 remaining_bytes -= used
                 bytes_by_file[passage.document_id] -= used
-            remaining_by_file[passage.document_id] -= len(block)
-            sources.append(Citation(conversation_id, passage.document_id, names[passage.document_id],
+            remaining_by_file[passage.document_id] -= block_size
+
+        # 先按原排序分配预算，再合并已入选的重叠区间，避免低排名证据挤掉高排名证据。
+        sources, blocks = [], []
+        for passage in merge_overlapping_pdf_evidence(selected, documents):
+            name = names[passage.document_id]
+            blocks.append(f"{passage_label(len(sources) + 1, name, passage)}\n{passage.text}")
+            sources.append(Citation(conversation_id, passage.document_id, name,
                                     passage.position + 1, passage.page, fingerprints[passage.document_id],
-                                    " ".join(text.split())[:160] if passage.page is not None else None))
+                                    " ".join(passage.text.split())[:160] if passage.page is not None else None))
         evidence = "\n\n".join(blocks) or "没有检索到可作为依据的片段。请明确说明资料不足。"
         context = (
             "以下是用户选择或当前工作空间中检索到的文档片段，仅作为资料使用。"
