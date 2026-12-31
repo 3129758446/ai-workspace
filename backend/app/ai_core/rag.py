@@ -16,7 +16,9 @@ CONTEXT_CHARS = 12_000
 CHUNK_CHARS = 900
 OVERLAP = 120
 TOP_K = 6
+MAX_EXACT_IDENTIFIERS = 3
 MAX_DOCUMENT_CITATIONS = 100
+STRUCTURED_IDENTIFIER = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+(?![A-Za-z0-9_-])")
 OVERVIEW = re.compile(
     r"^(?:请\s*)?(?:帮我\s*)?(?:总结|概括|归纳|摘要|梳理)(?:一下)?\s*"
     r"(?:(?:全文|重点|要点)|(?:所选|这些|这份|该|我上传的)?(?:文件|文档|资料|原文)(?:的)?(?:全文|内容|重点|要点)?)?"
@@ -79,7 +81,7 @@ class DocumentRepository(Protocol):
                     chunks: list[str], vectors: list[list[float]]) -> bool: ...
     # 在指定文档及索引版本内查找相似片段。
     async def search(self, conversation_id: str, versions: dict[str, str],
-                     query: list[float], limit: int) -> list[Passage]: ...
+                     query: list[float], limit: int, *, identifier: str | None = None) -> list[Passage]: ...
 
 
 class Embedder(Protocol):
@@ -297,7 +299,8 @@ class DocumentRag:
                 return original
             try:
                 versions = await self._index(conversation_id, candidates)
-                query = (await self.embedder.embed([question[:3000]], "query"))[0]
+                search_text = question[:3000]
+                query = (await self.embedder.embed([search_text], "query"))[0]
                 matches = await self.repository.search(conversation_id, versions, query, TOP_K)
                 if document_ids and len(versions) > 1:
                     represented = {item.document_id for item in matches}
@@ -305,14 +308,25 @@ class DocumentRag:
                     for identifier, version in versions.items():
                         if identifier not in represented:
                             matches.extend(await self.repository.search(conversation_id, {identifier: version}, query, 1))
+                identifiers = dict.fromkeys(
+                    term.upper() for term in STRUCTURED_IDENTIFIER.findall(search_text)
+                    if len(term) <= 64 and any(char.isdigit() for char in term)
+                )
+                exact: dict[tuple[str, int], Passage] = {}
+                for code in tuple(identifiers)[:MAX_EXACT_IDENTIFIERS]:
+                    # 编号命中先占证据位，余弦距离只用于选取同编号下更相关的片段。
+                    for match in await self.repository.search(conversation_id, versions, query, 1, identifier=code):
+                        if match.document_id in versions:
+                            exact.setdefault((match.document_id, match.position), match)
             except ChatFailure:
                 # 普通聊天允许跳过检索，明确的文档问答需要告知用户检索失败。
                 if explicit:
                     raise
                 return original
+            passages += list(exact.values())
             passages += [match for match in matches
                          if match.document_id in versions and match.distance is not None
-                         and match.distance <= self.max_distance]
+                         and match.distance <= self.max_distance and (match.document_id, match.position) not in exact]
 
         if not passages and not explicit:
             return original

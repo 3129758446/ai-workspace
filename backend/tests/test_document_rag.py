@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import sys
 import unittest
 from dataclasses import replace
@@ -50,10 +51,14 @@ class MemoryRepository:
         self.indexes[(conversation_id, document.id)] = version
         return True
 
-    async def search(self, conversation_id, versions, query, limit):
+    async def search(self, conversation_id, versions, query, limit, *, identifier=None):
         # 返回符合测试条件的模拟召回结果。
         self.scope = (conversation_id, tuple(versions))
-        return [passage for passage in self.passages if passage.document_id in versions][:limit]
+        passages = [passage for passage in self.passages if passage.document_id in versions]
+        if identifier is not None:
+            pattern = rf"(?<![A-Za-z0-9_-]){re.escape(identifier)}(?![A-Za-z0-9_-])"
+            passages = [passage for passage in passages if re.search(pattern, passage.text, re.IGNORECASE)]
+        return passages[:limit]
 
 
 class Embeddings:
@@ -71,6 +76,27 @@ class Embeddings:
 
 
 class DocumentRagTests(unittest.IsolatedAsyncioTestCase):
+    async def test_exact_identifiers_recover_missed_evidence_without_prefix_or_duplicate_matches(self):
+        document = SourceDocument("a", "journal.md", "Long indexed document " * 500)
+        candidates = [Passage("a", index, f"ORB-48170 uses WILLOW-{index}.", .2) for index in range(6)]
+        candidates += [
+            Passage("a", 6, "ORB-4817 uses MAPLE-914.", .80),
+            Passage("a", 7, "RGN_3117 uses ASPEN-208.", .82),
+        ]
+        rag = DocumentRag(MemoryRepository([document], candidates), Embeddings())
+        messages = [{"role": "user", "content": "Compare orb-4817 and RGN_3117, including ORB-4817 again."}]
+
+        reply = await rag.prepare("space", ("a",), messages)
+
+        self.assertEqual([source.chunk for source in reply.sources], [7, 8, 1, 2, 3, 4, 5, 6])
+        self.assertIn("ORB-4817 uses MAPLE-914.", reply.messages[-1]["content"])
+        self.assertIn("RGN_3117 uses ASPEN-208.", reply.messages[-1]["content"])
+
+        missing = await rag.prepare("space", ("a",), [
+            {"role": "user", "content": "Look up ORB-4818."},
+        ])
+        self.assertEqual([source.chunk for source in missing.sources], [1, 2, 3, 4, 5, 6])
+
     async def test_overlapping_vector_passages_share_evidence_without_losing_page_content(self):
         page = "\n".join(f"Record {index:03d} describes one distinct recovery step." for index in range(140))
         documents = [
@@ -275,21 +301,25 @@ class PgVectorRepositoryTests(unittest.TestCase):
                     doc, = await repository.load(conversation, None)
                     version = index_version(repository.embedding_model, doc.text)
                     self.assertTrue(await repository.store(
-                        conversation, doc, version, [f"{body}，较远", f"{body}，相关"], [far, close],
+                        conversation, doc, version, [f"{body}，较远 ORB-4817", f"{body}，相关 ORB-48170"], [far, close],
                     ))
                     self.assertTrue(await repository.indexed(conversation, same_id, version))
                 doc, = await repository.load(first, (same_id,))
                 version = index_version(repository.embedding_model, doc.text)
                 hits = await repository.search(first, {same_id: version}, close, 3)
                 self.assertEqual([hit.position for hit in hits], [1, 0])
-                self.assertEqual(hits[0].text, "第一会话，相关")
+                self.assertEqual(hits[0].text, "第一会话，相关 ORB-48170")
                 self.assertFalse(await repository.search(second, {same_id: version}, close, 3))
+                exact = await repository.search(first, {same_id: version}, close, 3, identifier="orb-4817")
+                self.assertEqual([hit.position for hit in exact], [0])
+                self.assertFalse(await repository.search(second, {same_id: version}, close, 3, identifier="ORB-4817"))
                 async with sessions.begin() as db:
                     await db.execute(update(WorkspaceDocument).where(
                         WorkspaceDocument.workspace_id == first, WorkspaceDocument.id == same_id,
                     ).values(content={"text": "新正文"}))
                 self.assertFalse(await repository.store(first, doc, version, ["旧正文"], [close]))
                 self.assertFalse(await repository.search(first, {same_id: version}, close, 3))
+                self.assertFalse(await repository.search(first, {same_id: version}, close, 3, identifier="ORB-4817"))
                 async with sessions.begin() as db:
                     await db.execute(delete(WorkspaceDocument).where(WorkspaceDocument.workspace_id == first))
                     count = await db.scalar(select(func.count()).select_from(WorkspaceDocumentChunk).where(

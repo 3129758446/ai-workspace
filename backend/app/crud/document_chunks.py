@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy import delete, insert, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -82,8 +84,8 @@ class PgDocumentRepository:
 
     # 索引仓库搜索
     async def search(self, workspace_id: str, versions: dict[str, str],
-                     query: list[float], limit: int) -> list[Passage]:
-        """按余弦距离返回当前工作空间内索引版本仍有效的片段。"""
+                     query: list[float], limit: int, *, identifier: str | None = None) -> list[Passage]:
+        """从当前空间和有效索引版本中召回，可先限定完整编号再按余弦距离排序。"""
         async with self.sessions.begin() as db:
             # 读锁持有到检索结束，排除生成向量期间被修改或删除的文档。
             current = await db.scalars(select(WorkspaceDocument).where(
@@ -96,11 +98,17 @@ class PgDocumentRepository:
                 and document_index_version(self.embedding_model, source) == versions[row.id]
             ]
             distance = WorkspaceDocumentChunk.embedding.cosine_distance(query).label("distance")
-            rows = await db.execute(select(
+            statement = select(
                 WorkspaceDocumentChunk.document_id, WorkspaceDocumentChunk.position, WorkspaceDocumentChunk.text, distance,
                 WorkspaceDocumentChunk.page, WorkspaceDocumentChunk.text_offset,
             ).where(
                 WorkspaceDocumentChunk.workspace_id == workspace_id,
                 tuple_(WorkspaceDocumentChunk.document_id, WorkspaceDocumentChunk.version).in_(live_versions),
-            ).order_by(distance, WorkspaceDocumentChunk.document_id, WorkspaceDocumentChunk.position).limit(limit))
+            )
+            if identifier is not None:
+                pattern = rf"(?<![A-Za-z0-9_-]){re.escape(identifier)}(?![A-Za-z0-9_-])"
+                statement = statement.where(WorkspaceDocumentChunk.text.bool_op("~*")(pattern))
+            rows = await db.execute(
+                statement.order_by(distance, WorkspaceDocumentChunk.document_id, WorkspaceDocumentChunk.position).limit(limit)
+            )
             return [Passage(*row) for row in rows]
