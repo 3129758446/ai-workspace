@@ -16,6 +16,8 @@ CONTEXT_CHARS = 12_000
 CHUNK_CHARS = 900
 OVERLAP = 120
 TOP_K = 6
+PDF_PAGE_PROBE_LIMIT = 24
+PDF_PAGE_RESERVE = 2
 MAX_EXACT_IDENTIFIERS = 3
 MAX_DOCUMENT_CITATIONS = 100
 STRUCTURED_IDENTIFIER = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+(?![A-Za-z0-9_-])")
@@ -302,16 +304,20 @@ class DocumentRag:
                 search_text = question[:3000]
                 query = (await self.embedder.embed([search_text], "query"))[0]
                 matches = await self.repository.search(conversation_id, versions, query, TOP_K)
+                identifiers = dict.fromkeys(
+                    term.upper() for term in STRUCTURED_IDENTIFIER.findall(search_text)
+                    if len(term) <= 64 and any(char.isdigit() for char in term)
+                )
+                if document_ids and not identifiers:
+                    new_pages = await self._expand_concentrated_pdf_search(conversation_id, versions, query, matches)
+                    # 先保留两个最相关的原片段，再给新页留预算，其余原候选仍可进入上下文。
+                    matches[PDF_PAGE_RESERVE:PDF_PAGE_RESERVE] = new_pages
                 if document_ids and len(versions) > 1:
                     represented = {item.document_id for item in matches}
                     # 全局排名可能被一份长文档占满，为缺席的指定文件单独检索一条。
                     for identifier, version in versions.items():
                         if identifier not in represented:
                             matches.extend(await self.repository.search(conversation_id, {identifier: version}, query, 1))
-                identifiers = dict.fromkeys(
-                    term.upper() for term in STRUCTURED_IDENTIFIER.findall(search_text)
-                    if len(term) <= 64 and any(char.isdigit() for char in term)
-                )
                 exact: dict[tuple[str, int], Passage] = {}
                 for code in tuple(identifiers)[:MAX_EXACT_IDENTIFIERS]:
                     # 编号命中先占证据位，余弦距离只用于选取同编号下更相关的片段。
@@ -331,6 +337,30 @@ class DocumentRag:
         if not passages and not explicit:
             return original
         return self._with_context(conversation_id, documents, messages, question, passages, explicit, max_evidence_bytes)
+
+    async def _expand_concentrated_pdf_search(
+        self, workspace_id: str, versions: dict[str, str], query: list[float], matches: list[Passage],
+    ) -> list[Passage]:
+        """初始候选被少量 PDF 页占满时，补入距离合格的新页。"""
+        if len(matches) != TOP_K or any(
+            item.page is None or item.distance is None or item.distance > self.max_distance for item in matches
+        ):
+            return []
+        represented = {(item.document_id, item.page) for item in matches}
+        if len(represented) > PDF_PAGE_RESERVE:
+            return []
+
+        additions = []
+        for item in await self.repository.search(workspace_id, versions, query, PDF_PAGE_PROBE_LIMIT):
+            page = (item.document_id, item.page)
+            if (item.page is None or item.document_id not in versions or page in represented
+                    or item.distance is None or item.distance > self.max_distance):
+                continue
+            additions.append(item)
+            if len(additions) == PDF_PAGE_RESERVE:
+                break
+            represented.add(page)
+        return additions
 
     # 索引，串行处理同一进程内的首次索引，避免重复计算向量。
     async def _index(self, conversation_id: str, documents: list[SourceDocument]) -> dict[str, str]:

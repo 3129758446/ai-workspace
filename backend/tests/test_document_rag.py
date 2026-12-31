@@ -76,6 +76,32 @@ class Embeddings:
 
 
 class DocumentRagTests(unittest.IsolatedAsyncioTestCase):
+    async def test_selected_pdf_search_reserves_space_for_eligible_pages_below_top_six(self):
+        documents = [
+            SourceDocument("a", "warehouse.pdf", "long document " * 500, ("training", "answer", "unrelated")),
+            SourceDocument("b", "field.pdf", "long document " * 500, ("training", "too far")),
+        ]
+        crowded = [Passage(doc.id, position, f"Training item {position}.", .22, page=1)
+                   for position in range(3) for doc in documents]
+        remaining = [
+            Passage("b", 3, "Not sufficient for the threshold.", .51, page=2),
+            Passage("a", 3, "Warehouse temperature is 27 degrees.", .47, page=2),
+            Passage("a", 4, "Another chunk of the same page.", .48, page=2),
+            Passage("a", 5, "Other relevant page.", .49, page=3),
+        ]
+        rag = DocumentRag(MemoryRepository(documents, crowded + remaining), Embeddings())
+        messages = [{"role": "user", "content": "Compare the selected documents' storage temperatures."}]
+
+        selected = await rag.prepare("space", ("a", "b"), messages)
+        pages = [(source.document_id, source.page) for source in selected.sources]
+        self.assertEqual(pages[:4], [("a", 1), ("b", 1), ("a", 2), ("a", 3)])
+        self.assertEqual(len(pages), 8)
+        self.assertIn("Warehouse temperature is 27 degrees.", selected.messages[-1]["content"])
+        self.assertNotIn(("b", 2), pages)
+
+        automatic = await rag.prepare("space", None, messages)
+        self.assertEqual({source.page for source in automatic.sources}, {1})
+
     async def test_exact_identifiers_recover_missed_evidence_without_prefix_or_duplicate_matches(self):
         document = SourceDocument("a", "journal.md", "Long indexed document " * 500)
         candidates = [Passage("a", index, f"ORB-48170 uses WILLOW-{index}.", .2) for index in range(6)]
