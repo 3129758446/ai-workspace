@@ -2,6 +2,7 @@ import asyncio
 import json
 import socket
 import unittest
+from unittest.mock import patch
 
 import httpx
 import uvicorn
@@ -16,6 +17,7 @@ from app.routers.chat import router
 BODY = {"model": "qwen3.7-plus", "messages": [{"role": "user", "content": "hi"}]}
 DELTA = 'data: {"choices":[{"delta":{"content":"你好"}}]}\r\n\r\n'.encode()
 DONE = b"data: [DONE]\n\n"
+WHITESPACE = b'data: {"choices":[{"delta":{"content":"    "}}]}\n\n'
 
 
 class Payload(httpx.AsyncByteStream):
@@ -45,11 +47,108 @@ def app_for(client, keys):
 
 
 class AiCoreTests(unittest.IsolatedAsyncioTestCase):
+    async def test_transient_failures_retry_before_any_delta_and_close_the_failed_attempt(self):
+        class UnavailablePayload(Payload):
+            async def __aiter__(self):
+                if self.data:
+                    yield self.data
+                raise httpx.ReadError("upstream disconnected before the first delta")
+
+        for status, prefix in ((429, b""), (503, b""), (200, b""), (200, WHITESPACE)):
+            with self.subTest(status=status, prefix=prefix):
+                failed = UnavailablePayload(prefix)
+                calls = []
+
+                def transport(request):
+                    calls.append(json.loads(request.content))
+                    if len(calls) == 1:
+                        return httpx.Response(status, headers={"content-type": "text/event-stream"}, stream=failed)
+                    self.assertTrue(failed.closed.is_set())
+                    return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Payload(DELTA + DONE))
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as upstream:
+                    app = app_for(upstream, {"dashscope": "fake"})
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                        response = await client.post("/chat/completions", json=BODY)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(calls, [calls[0], calls[0]])
+                self.assertEqual(response.text.count('"delta"'), 1)
+                self.assertTrue(response.text.endswith("data: [DONE]\n\n"))
+
+    async def test_retry_is_bounded_and_respects_long_retry_after(self):
+        for status, headers, expected in ((503, {}, 2), (429, {"Retry-After": "60"}, 1), (401, {}, 1)):
+            with self.subTest(status=status):
+                calls = 0
+
+                def transport(_):
+                    nonlocal calls
+                    calls += 1
+                    return httpx.Response(status, headers=headers)
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as upstream:
+                    app = app_for(upstream, {"dashscope": "fake"})
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                        response = await client.post("/chat/completions", json=BODY)
+                self.assertEqual(calls, expected)
+                self.assertEqual(response.status_code, 429 if status == 429 else 502)
+
+    async def test_transport_failure_after_first_delta_keeps_partial_and_never_retries(self):
+        class InterruptedPayload(Payload):
+            async def __aiter__(self):
+                yield DELTA
+                raise httpx.ReadError("upstream disconnected after the first delta")
+
+        interrupted_stream = InterruptedPayload(b"")
+        calls = 0
+
+        def transport(_):
+            nonlocal calls
+            calls += 1
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=interrupted_stream)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as upstream:
+            app = app_for(upstream, {"dashscope": "fake"})
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                response = await client.post("/chat/completions", json=BODY)
+        self.assertEqual(calls, 1)
+        self.assertTrue(interrupted_stream.closed.is_set())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.text.count('"delta"'), 1)
+        self.assertIn("UPSTREAM_STREAM_INTERRUPTED", response.text)
+        self.assertNotIn("[DONE]", response.text)
+
+    async def test_retry_that_stalls_before_first_delta_times_out_and_closes(self):
+        class StalledPayload(Payload):
+            async def __aiter__(self):
+                yield WHITESPACE
+                await asyncio.Future()
+                yield DONE
+
+        stalled = StalledPayload(b"")
+        calls = 0
+
+        def transport(_):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return httpx.Response(503)
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=stalled)
+
+        with patch("app.routers.chat.RETRY_FIRST_DELTA_TIMEOUT", .02):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as upstream:
+                app = app_for(upstream, {"dashscope": "fake"})
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                    response = await asyncio.wait_for(client.post("/chat/completions", json=BODY), 2)
+        self.assertEqual(response.status_code, 504)
+        self.assertEqual(response.json()["error"]["code"], "UPSTREAM_TIMEOUT")
+        self.assertEqual(calls, 2)
+        self.assertTrue(stalled.closed.is_set())
+
     async def test_core_without_fastapi_and_split_frames(self):
         # 验证 AI 核心可独立运行并处理分片的 SSE 响应。
         metadata = b'data: {"choices":[{"delta":{"content":null},"finish_reason":"stop"}]}\n\n'
         usage = b'data: {"choices":[],"usage":{"completion_tokens":1}}\n\n'
-        upstream = Payload(b": ping\r\n\r\n" + DELTA + metadata + usage + DONE)
+        upstream = Payload(b": ping\r\n\r\n" + WHITESPACE + DELTA + metadata + usage + DONE)
 
         def transport(request):
             # 返回包含拆分帧的模拟模型响应。
@@ -65,7 +164,7 @@ class AiCoreTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
             core = ChatService(client, {"dashscope": "fake"})
             async with core.stream(BODY["model"], BODY["messages"]) as stream:
-                self.assertEqual([text async for text in stream], ["你好"])
+                self.assertEqual([text async for text in stream], ["    你好"])
             self.assertTrue(upstream.closed.is_set())
 
     async def test_catalog_validation_and_provider_setting(self):

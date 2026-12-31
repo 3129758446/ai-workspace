@@ -3,6 +3,8 @@
 import json
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -25,16 +27,40 @@ ENDPOINTS = {
     "deepseek": "https://api.deepseek.com/chat/completions",
 }
 
+RETRY_DELAY = 0.25
+MAX_RETRY_DELAY = 1.0
+TRANSIENT_STATUSES = {429, 500, 502, 503, 504}
+MAX_LEADING_WHITESPACE = 4096
+
+
+def retry_delay(response: httpx.Response) -> float | None:
+    if response.status_code not in TRANSIENT_STATUSES:
+        return None
+    value = response.headers.get("Retry-After", "").strip()
+    if not value:
+        return RETRY_DELAY
+    try:
+        if value.isascii() and value.isdecimal():
+            delay = float(value)
+        else:
+            date = parsedate_to_datetime(value)
+            delay = ((date if date.tzinfo else date.replace(tzinfo=UTC)) - datetime.now(UTC)).total_seconds()
+    except (ValueError, OverflowError):
+        return None
+    return max(RETRY_DELAY, delay) if delay <= MAX_RETRY_DELAY else None
+
+
 class ChatFailure(Exception):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, retry_delay: float | None = None):
         # 保留业务错误码和用户提示，HTTP 状态由接口层决定。
         super().__init__(message)
         self.code = code
+        self.retry_delay = retry_delay
 
 # 模型中断
-def interrupted() -> ChatFailure:
+def interrupted(*, retry_delay: float | None = None) -> ChatFailure:
     # 创建用于表示上游回复意外中断的错误。
-    return ChatFailure("UPSTREAM_STREAM_INTERRUPTED", "模型回复中断，请重试。")
+    return ChatFailure("UPSTREAM_STREAM_INTERRUPTED", "模型回复中断，请重试。", retry_delay=retry_delay)
 
 # 首个 choice
 def first_choice(payload: Any) -> dict:
@@ -65,7 +91,7 @@ async def read_text(response: httpx.Response) -> AsyncIterator[str]:
             content = choice.get("message", {}).get("content")
             if not isinstance(content, str):
                 raise interrupted()
-            if content:
+            if content.strip():
                 yield content
             check_finish(choice)
             if not content.strip():
@@ -77,6 +103,7 @@ async def read_text(response: httpx.Response) -> AsyncIterator[str]:
         response.encoding = "utf-8"
         data_lines: list[str] = []
         has_text = False
+        leading_whitespace = ""
         async for line in response.aiter_lines():
             if line.startswith("data:"):
                 data_lines.append(line[5:].removeprefix(" "))
@@ -94,11 +121,19 @@ async def read_text(response: httpx.Response) -> AsyncIterator[str]:
             if content is not None and not isinstance(content, str):
                 raise interrupted()
             if content:
-                has_text = has_text or bool(content.strip())
-                yield content
+                if not has_text:
+                    content = leading_whitespace + content
+                    has_text = bool(content.strip())
+                if has_text:
+                    yield content
+                else:
+                    # 前导空白随正式正文发送，避免提前结束首段等待和重试窗口。
+                    leading_whitespace = content[-MAX_LEADING_WHITESPACE:]
             check_finish(choice)
-        raise interrupted()
-    except (httpx.HTTPError, ValueError, AttributeError):
+        raise interrupted(retry_delay=RETRY_DELAY if not has_text else None)
+    except httpx.HTTPError:
+        raise interrupted(retry_delay=RETRY_DELAY) from None
+    except (ValueError, AttributeError):
         raise interrupted() from None
 
 # 聊天服务
@@ -158,15 +193,18 @@ class ChatService:
                 json=payload,
             ) as response:
                 if response.status_code == 429:
-                    raise ChatFailure("RATE_LIMITED", "模型服务请求频率或额度受限，请稍后重试。")
+                    raise ChatFailure("RATE_LIMITED", "模型服务请求频率或额度受限，请稍后重试。",
+                                      retry_delay=retry_delay(response))
                 if response.status_code == 401:
                     raise ChatFailure("UPSTREAM_AUTH", "供应商鉴权失败，请检查服务端 API Key。")
                 if response.status_code == 403:
                     raise ChatFailure("UPSTREAM_PERMISSION", "供应商拒绝访问所选模型，请检查模型权限。")
                 if not response.is_success:
-                    raise ChatFailure("UPSTREAM_REJECTED", "模型供应商未接受本次请求。")
+                    raise ChatFailure("UPSTREAM_REJECTED", "模型供应商未接受本次请求。",
+                                      retry_delay=retry_delay(response))
                 yield read_text(response)
         except httpx.TimeoutException:
-            raise ChatFailure("UPSTREAM_TIMEOUT", "模型服务响应超时，请重试。") from None
+            raise ChatFailure("UPSTREAM_TIMEOUT", "模型服务响应超时，请重试。", retry_delay=RETRY_DELAY) from None
         except httpx.HTTPError:
-            raise ChatFailure("UPSTREAM_UNAVAILABLE", "暂时无法连接模型服务，请重试。") from None
+            raise ChatFailure("UPSTREAM_UNAVAILABLE", "暂时无法连接模型服务，请重试。",
+                              retry_delay=RETRY_DELAY) from None

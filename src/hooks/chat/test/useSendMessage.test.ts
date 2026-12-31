@@ -95,6 +95,25 @@ describe("useSendMessage Hook 测试", () => {
     }
   });
 
+  it("commits received partial text with an interruption notice even before the next frame", async () => {
+    const requestFrame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(42);
+    try {
+      vi.mocked(api.streamChatCompletion).mockImplementation(async (_model, _history, _signal, onText) => {
+        onText("<details>已收到的正文");
+        throw new api.ApiError("模型回复中断，请重试。", 200, "UPSTREAM_STREAM_INTERRUPTED");
+      });
+      const { result } = renderHook(() => useSendMessage(mockParams));
+      await act(async () => { await result.current(); });
+      expect(mockParams.updateUiMessageText).toHaveBeenCalledWith(
+        "conv-1", "assistant-123", "> 本轮回复已中断。模型回复中断，请重试。\n\n<details>已收到的正文", { answerText: "" },
+      );
+      expect(mockParams.pushHistory.mock.calls).toEqual([["conv-1", { role: "user", content: "你好" }]]);
+      expect(api.streamChatCompletion).toHaveBeenCalledTimes(1);
+    } finally {
+      requestFrame.mockRestore();
+    }
+  });
+
   it("preserves the visible text and discards the pending frame when stopped", async () => {
     let frame: FrameRequestCallback | undefined;
     const requestFrame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {

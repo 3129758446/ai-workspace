@@ -18,6 +18,7 @@ from ..schemas.chat import ChatRequest
 # 路由
 router = APIRouter(prefix="/chat", tags=["chat"])
 logger = logging.getLogger("uvicorn.error")
+RETRY_FIRST_DELTA_TIMEOUT = 10
 # 错误，用于将异常映射到 HTTP 状态码。
 STATUS_CODES = {
     "UNKNOWN_MODEL": 400, "UNSUPPORTED_IMAGE": 400, "MODEL_NOT_CONFIGURED": 503,
@@ -124,9 +125,28 @@ async def complete(body: ChatRequest, request: Request, workspace: WorkspaceAcce
             description=workspace.description or "", mode=body.resolved_context_mode,
             document_ids=body.document_ids, notes=notes, rag=rag,
         )
-        # 获取上下文后再建立上游连接，避免在等待索引或数据库时占用模型连接池。
-        stream = await upstream.enter_async_context(chat.stream(body.model, prepared.messages))
-        return stream, prepared.sources
+        # 只有首个正文增量到达前才允许重试，已组装的上下文直接复用。
+        try:
+            stream = await upstream.enter_async_context(chat.stream(body.model, prepared.messages))
+            first = await anext(stream)
+        except ChatFailure as error:
+            if error.retry_delay is None:
+                raise
+            closing = asyncio.create_task(upstream.aclose())
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:
+                await closing
+                raise
+            logger.info("Chat request %s retrying model %s after %s", request_id, body.model, error.code)
+            await asyncio.sleep(error.retry_delay)
+            try:
+                async with asyncio.timeout(RETRY_FIRST_DELTA_TIMEOUT):
+                    stream = await upstream.enter_async_context(chat.stream(body.model, prepared.messages))
+                    first = await anext(stream)
+            except TimeoutError:
+                raise ChatFailure("UPSTREAM_TIMEOUT", "模型服务重试后仍未开始回复，请稍后再试。") from None
+        return first, stream, prepared.sources
 
     # 准备上下文可能等待索引或上游连接，该阶段也需要响应浏览器取消。
     opening = asyncio.create_task(prepare_stream())
@@ -136,11 +156,12 @@ async def complete(body: ChatRequest, request: Request, workspace: WorkspaceAcce
         done, _ = await asyncio.wait({opening, disconnected}, return_when=asyncio.FIRST_COMPLETED)
         if disconnected in done:
             return Response(status_code=499)
-        text_stream, sources = opening.result()
+        first, text_stream, sources = opening.result()
 
         async def chunks():
             # 将正文、来源和成功结束标记输出为 SSE 帧，并处理流式错误。
             try:
+                yield sse({"choices": [{"delta": {"content": first}}]})
                 async for text in text_stream:
                     yield sse({"choices": [{"delta": {"content": text}}]})
                 if sources:

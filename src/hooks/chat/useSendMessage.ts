@@ -242,6 +242,7 @@ export function useSendMessage({
       const assistantId = uid("assistant");
       let currentUserMessage: ApiMessage | undefined;
       let clearedDraft = false;
+      let receivedText = "";
       const typewriter = createTypewriterUpdater((value) => {
         useStreamingMessages.setState({ [assistantId]: value });
       });
@@ -312,7 +313,9 @@ export function useSendMessage({
         }
         const documentIds = wantsContext ? [...files, ...selectedFiles].map(({ id }) => id) : [];
         const finalText = await streamChatCompletion(model.id, messages, signal, (value) => {
-          if (!signal.aborted) typewriter.push(value);
+          if (signal.aborted) return;
+          receivedText = value;
+          typewriter.push(value);
         }, {
           conversationId: targetConversationId,
           contextMode,
@@ -341,8 +344,10 @@ export function useSendMessage({
           // 只有本轮清过的空草稿可以恢复，用户已开始写的下一条消息优先。
           const currentDraft = useChatStore.getState().conversations[targetConversationId]?.draftInput;
           if (clearedDraft && draftAtSend && currentDraft === "") setInput(targetConversationId, draftAtSend);
-          const partial = shownText.trim();
-          const rendered = partial ? (stopped ? shownText : `${shownText}\n\n> ${message}`) : message;
+          const partial = stopped ? shownText : receivedText;
+          const rendered = partial.trim()
+            ? stopped ? partial : `> 本轮回复已中断。${message}\n\n${partial}`
+            : message;
           updateUiMessageText(targetConversationId, assistantId, rendered, { answerText: "" });
         } else if (!stopped) {
           addUiMessage(targetConversationId, { id: assistantId, role: "assistant", text: message, answerText: "" });
