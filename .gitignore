@@ -40,6 +40,7 @@ docs/*
 AI-Workspace/
 
 !docs/api.md
+!docs/问答性能与检索质量基线报告.md
 # 测试产物
 coverage/
 playwright-report/
